@@ -15,7 +15,8 @@ write_boot() {
 		echo ">>> linux-gts7xl: chroot or GTS7XL_NO_BOOT_WRITE, boot partition left alone"
 		return 0
 	fi
-	if ! tr -d '\0' < /proc/device-tree/compatible 2>/dev/null | grep -q 'samsung,gts7xlwifi'; then
+	if [ ! -r /proc/device-tree/compatible ] ||
+		! tr '\000' '\n' < /proc/device-tree/compatible | grep -Fxq 'samsung,gts7xlwifi'; then
 		echo ">>> linux-gts7xl: not a Galaxy Tab S7+, boot partition left alone"
 		return 0
 	fi
@@ -23,25 +24,41 @@ write_boot() {
 		echo ">>> linux-gts7xl: ERROR: $PART missing or without an Android boot header, not touching it"
 		return 1
 	fi
-	psize=$(blockdev --getsize64 "$PART")
-	isize=$(stat -c %s "$IMG")
+	if ! psize=$(blockdev --getsize64 "$PART") || ! isize=$(stat -c %s "$IMG"); then
+		echo ">>> linux-gts7xl: ERROR: could not determine the boot partition and image sizes"
+		return 1
+	fi
+	if [ "$isize" -le 8 ] || [ "$(head -c 8 "$IMG")" != "ANDROID!" ]; then
+		echo ">>> linux-gts7xl: ERROR: $IMG is missing a valid Android boot magic"
+		return 1
+	fi
 	if [ "$isize" -ge "$psize" ]; then
 		echo ">>> linux-gts7xl: ERROR: image ($isize bytes) does not fit the boot partition ($psize)"
 		return 1
 	fi
-	want=$(sha256sum < "$IMG")
+	want=$(sha256sum < "$IMG") || return 1
 	if [ "$(head -c "$isize" "$PART" | sha256sum)" = "$want" ]; then
 		echo ">>> linux-gts7xl: boot partition already holds this kernel"
 		return 0
 	fi
-	mkdir -p "$SAVE"
-	head -c "$psize" "$PART" > "$SAVE/boot-prev.img.new" && sync "$SAVE/boot-prev.img.new"
-	mv -f "$SAVE/boot-prev.img.new" "$SAVE/boot-prev.img"
-	dd if=/dev/zero of="$PART" bs=1M count=$((psize / 1048576)) conv=fsync status=none
-	dd if="$IMG" of="$PART" bs=1M conv=fsync status=none
-	if [ "$(head -c "$isize" "$PART" | sha256sum)" != "$want" ]; then
-		echo ">>> linux-gts7xl: ERROR: read-back mismatch, restoring the previous boot image"
-		dd if="$SAVE/boot-prev.img" of="$PART" bs=1M conv=fsync status=none
+	mkdir -p "$SAVE" || return 1
+	backup=$(mktemp "$SAVE/boot-prev.img.XXXXXX") || return 1
+	if ! head -c "$psize" "$PART" > "$backup" ||
+		[ "$(stat -c %s "$backup")" != "$psize" ] ||
+		! cmp -s "$backup" "$PART" || ! sync "$backup" ||
+		! mv -f "$backup" "$SAVE/boot-prev.img" || ! sync -f "$SAVE"; then
+		rm -f "$backup"
+		echo ">>> linux-gts7xl: ERROR: boot backup could not be verified and saved, leaving the boot partition alone"
+		return 1
+	fi
+	if ! dd if=/dev/zero of="$PART" bs=1M iflag=count_bytes count="$psize" conv=fsync status=none ||
+		! dd if="$IMG" of="$PART" bs=1M conv=notrunc,fsync status=none ||
+		[ "$(head -c "$isize" "$PART" | sha256sum)" != "$want" ]; then
+		echo ">>> linux-gts7xl: ERROR: boot update failed, restoring the previous boot image"
+		if ! dd if="$SAVE/boot-prev.img" of="$PART" bs=1M conv=fsync status=none ||
+			! cmp -s "$SAVE/boot-prev.img" "$PART"; then
+			echo ">>> linux-gts7xl: ERROR: restore failed, keep the tablet running and use the saved boot image for recovery"
+		fi
 		return 1
 	fi
 	echo ">>> linux-gts7xl: boot partition updated to $KERNEL (previous image in $SAVE/boot-prev.img)"
