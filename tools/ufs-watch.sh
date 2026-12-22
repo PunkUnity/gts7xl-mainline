@@ -33,9 +33,11 @@ if [[ -z $UFSW_RAM ]]; then
 	# from into memory, so a stalled disk cannot stop them. Ends with this script.
 	pids=$(pidof sshd tailscaled NetworkManager wpa_supplicant iwd systemd-resolved 2>/dev/null); p=$$
 	while (( p > 1 )); do pids+=" $p"; read -r _ p < <(grep '^PPid:' /proc/$p/status) || break; done
-	if type -P python3 >/dev/null; then
-		python3 -c '
-import ctypes, os, sys
+	held="no answer"
+	read -rt 20 held < <(exec python3 -c '
+import os, sys
+try: import ctypes
+except Exception as e: print("no ctypes:", e); sys.exit(1)
 c = ctypes.CDLL(None, use_errno=True)
 c.prctl(1, 9)                                   # end together with the script
 c.mmap.restype = ctypes.c_void_p
@@ -55,10 +57,12 @@ for f in files:
     a = c.mmap(None, size, 1, 1, fd, 0) if size else None
     if a and a != ctypes.c_void_p(-1).value and c.mlock(a, size) == 0: n += 1; mb += size / 1048576
     os.close(fd)
-print("connection held in memory: %d files, %d MB" % (n, mb), flush=True)
+print("connection %s in memory: %d of %d files, %d MB" % ("held" if n else "NOT held", n, len(files), mb), flush=True)
 z = os.open("/dev/null", os.O_RDWR); [os.dup2(z, i) for i in (0, 1, 2)]
-import signal; signal.pause()' $pids &
-		sleep 2
+import signal; signal.pause()' $pids 2>&1)
+	echo "$held"
+	if [[ $held != "connection held"* ]] && (( MB )); then
+		echo "STOPPED before the write: the connection could not be held in memory. Nothing was written"; exit 1
 	fi
 	export UFSW_RAM=1 KICK DISK OUT P S
 	exec $R/ld.so --library-path $R/lib $R/bin/bash $R/run.sh "$DUR" "$MB"
