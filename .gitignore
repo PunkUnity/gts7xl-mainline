@@ -7,3 +7,4 @@ __pycache__/
 site/
 # Android needs these blobs from the stock firmware (see its README)
 !android/device/samsung/gts7xlwifi/proprietary/**/*.bin
+work/
