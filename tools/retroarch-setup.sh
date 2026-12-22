@@ -87,4 +87,8 @@ MAP=$(grep -lE "^input_product_id *= *\"?$P\"?\s*$" "$AUTO"/udev/*.cfg | tr '\n'
 [ -n "$MAP" ] || MAP=$(grep -lxF "input_device = \"$NAME\"" "$AUTO"/udev/*.cfg | head -n1)
 [ -n "$MAP" ] || { printf 'but there is no button map for it\n\nTOUCH-DONE, CONTROLLER-NO-MAP\n'; exit 0; }
 echo "its button map: ${MAP##*/}"
+# Also for RetroArch: until a pad has sent something, its right stick counts as a trigger there
+echo "Press the A button on the controller now."
+timeout "$WAIT" head -c 24 "$PAD" > /dev/null || { printf 'no button press arrived\n\nTOUCH-DONE, CONTROLLER-SILENT\n'; exit 0; }
+echo "ok: the press arrives"
 printf '\nALL-DONE. Open RetroArch now.\n'
