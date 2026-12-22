@@ -4,9 +4,15 @@ Short dated findings, newest first. Status lives in README.md.
 
 ## 2026-12-22: split vendor broke firmware, sensors and GPS copies
 
-- On an SM-T970 whose stock super holds vendor in 8 extents, gts7xl-firstboot failed ("vendor is split into 8 pieces, not supported yet"), so no cs35l41 amp firmware; gts7xl-sensord-extract failed the same way, so no /vendor/etc/sensors and the SLPI crash-looped on SNS_REG_INIT 0x62 (220+ recoveries per boot).
+- On an SM-T970 whose stock super holds vendor in 8 extents, gts7xl-firstboot failed ("vendor is split into 8 pieces, not supported yet"), so no cs35l41 amp firmware; gts7xl-sensord-extract failed the same way, so no /vendor/etc/sensors. The SLPI also crash-loops on SNS_REG_INIT 0x62 there (220+ recoveries per boot); the missing files fit that, not proven yet. With the fix the amp firmware, 51 vendor and 201 persist sensor files are in place on that tablet.
 - Fix: `Part` in gts7xl-firstboot maps a logical partition read-only: one extent as a loop device as before, several as a read-only dm-linear table over super (dmsetup, CONFIG_BLK_DEV_DM=y). sensord-extract and gnss-extract use it. Nothing is copied or written to super.
-- Open on the same tablet: UFS writes stall silently after 1.2-1.8 GB of continuous writing (1 GB with fsync passes at ~620 MB/s); not WriteBooster (wb_on 0), clock scaling or dirty limits.
+- Open on the same tablet: large writes hang after 1.2-1.8 GB (1 GB with fsync passes at ~620 MB/s) and never resume; network stays up. Nothing in `dmesg -w` for about a minute, but this kernel has no hung-task detector and ramoops did not survive the key reset, so "silent" is not established. Clock scaling and dirty limits make no difference. WriteBooster is NOT ruled out (wb_on was read at idle).
+
+## 2026-12-22: ADSP remote heap was reusable CMA (0106)
+
+- sm8250.dtsi in v7.4-rc5 declares adsp-rpc-remote-heap (8 MB) as `reusable`, and 7.4's fastrpc assigns all of it to the ADSP at probe. Page cache can land there once RAM fills, and the CPU then aborts on it. Fixed upstream in v7.4-rc7 (c5e78d1c30a5, `no-map`), backported as 0106. The DTB differs in that one property; Image and modules are unchanged.
+- Candidate for the write hang above: it depends on RAM filling, not on bytes written. Proof against: the same 4 GB write still hangs with 0106.
+- Next suspect if it does: UFS VCC. KLUDG4UHDB-B2D1 (UFS 3.1) runs at 2.960 V, stock lowers 3.x devices to 2.504 V after detection.
 
 ## 2026-12-05 night: Linux 7.4-rc5 through `pacman -Syu`
 
