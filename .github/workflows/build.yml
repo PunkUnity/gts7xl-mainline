@@ -87,8 +87,8 @@ jobs:
       - name: Configure and build
         run: |
           cd linux
-          cp ../config/gts7xl_defconfig arch/arm64/configs/gts7xl_defconfig
-          make O=build gts7xl_defconfig
+          cp ../config/gts7xl_defconfig ../config/gaming.config arch/arm64/configs/
+          make O=build gts7xl_defconfig gaming.config
           scripts/config --file build/.config --set-str INITRAMFS_SOURCE "$INITRAMFS"
           make O=build olddefconfig
           # 7.4.0-rc5-gts7xl-<run>: what module-repo.py and stage2 turn into the package version

@@ -134,6 +134,7 @@ Press Power + Vol Up + Vol Down together, release all: reboots to recovery.
 
 - `linux-patches/`: apply to Linux v7.4-rc5 (the v7.3 series is in git history)
 - `config/gts7xl_defconfig`: full kernel configuration
+- `config/gaming.config`: settings for games and controllers on top of it, not tied to this tablet
 - `.github/workflows/build.yml`: manual build of everything, published as a prerelease
 - `rootfs/`: Arch setup, tablet support files, the installer (`stage1`, `stage2`) and packaging
 - `docs/display.md`: what the native display needs, brightness
