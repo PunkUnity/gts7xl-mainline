@@ -14,6 +14,7 @@ Short dated findings, newest first. Status lives in README.md.
 - Tested on the SM-T970, boot image with only the DTB changed: two 8 GB writes passed (tools/ufs-watch.sh), free memory down to 69 and 77 MB, oops 0. CmaTotal 40960 -> 32768 kB. ADSP, CDSP and SLPI run, /dev/fastrpc-adsp is there.
 - Not shown: the abort itself was never seen in a log, and the files from the split vendor fix also came in between the hangs and the passes. Going back to boot-before-0106.img and repeating the 4 GB write would settle it.
 - The heap is handed over at probe since 9e47ad9c562e (in v7.4-rc5, not in v7.3), so the 7.3 builds did not have this.
+- v7.4 (2026-12-20) has the fix, and 9fb0037607f8 there replaces 0081 (it keeps userspace_init_fs for Android's init). The other 104 patches apply to v7.4 with `git am`, unchanged. The device tree and the 39 patched files in our config compile. Not built in full, not booted.
 - If it ever comes back: UFS VCC is next. KLUDG4UHDB-B2D1 (UFS 3.1) runs at 2.960 V, stock lowers 3.x devices to 2.504 V after detection.
 - Open: taint 512 (a WARN) is set on every boot, before and after 0106; source not found yet.
 
