@@ -1,9 +1,9 @@
-From 4346cf7d7a6bab0fa8189693379d00b857b8229e Mon Sep 17 00:00:00 2001
+From c5e285e53a3340d8a5e5303514deae5dfe13ccef Mon Sep 17 00:00:00 2001
 From: Jianping Li <jianping.li@oss.qualcomm.com>
 Date: Thu, 15 Oct 2026 15:15:10 +0800
 Subject: [PATCH] arm64: dts: qcom: sm8250: Make the ADSP remote heap no-map
 
-commit c5e78d1c30a53ca7130223c2c742c8840a8c9970 upstream.
+[ Upstream commit c5e78d1c30a53ca7130223c2c742c8840a8c9970 ]
 
 The ADSP remote heap is declared as a reusable CMA pool. FastRPC
 assigns the entire region to the DSP during probe without allocating
@@ -23,7 +23,8 @@ Reviewed-by: Ekansh Gupta <ekansh.gupta@oss.qualcomm.com>
 Link: https://patch.msgid.link/20261015071511.977-4-jianping.li@oss.qualcomm.com
 Signed-off-by: Bjorn Andersson <andersson@kernel.org>
 ---
-Backport to v7.4-rc5. In mainline since v7.4-rc7: drop it when rebasing.
+Backport to v7.4-rc5. Already in v7.4-rc7 and in stable 7.3.10, so drop it
+when moving to v7.4.
 
  arch/arm64/boot/dts/qcom/sm8250.dtsi | 2 +-
  1 file changed, 1 insertion(+), 1 deletion(-)
