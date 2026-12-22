@@ -4,15 +4,18 @@ Short dated findings, newest first. Status lives in README.md.
 
 ## 2026-12-22: split vendor broke firmware, sensors and GPS copies
 
-- On an SM-T970 whose stock super holds vendor in 8 extents, gts7xl-firstboot failed ("vendor is split into 8 pieces, not supported yet"), so no cs35l41 amp firmware; gts7xl-sensord-extract failed the same way, so no /vendor/etc/sensors. The SLPI also crash-loops on SNS_REG_INIT 0x62 there (220+ recoveries per boot); the missing files fit that, not proven yet. With the fix the amp firmware, 51 vendor and 201 persist sensor files are in place on that tablet.
+- On an SM-T970 whose stock super holds vendor in 8 extents, gts7xl-firstboot failed ("vendor is split into 8 pieces, not supported yet"), so no cs35l41 amp firmware; gts7xl-sensord-extract failed the same way, so no /vendor/etc/sensors. The SLPI also crash-loops on SNS_REG_INIT 0x62 there (220+ recoveries per boot); with the files in place it runs: 0 crashes, 12 sensors, monitor-sensor reports all 4 orientations. With the fix the amp firmware (4 loads, 0 errors), 51 vendor and 201 persist sensor files are in place on that tablet, and gnss-extract builds its root (32 files).
 - Fix: `Part` in gts7xl-firstboot maps a logical partition read-only: one extent as a loop device as before, several as a read-only dm-linear table over super (dmsetup, CONFIG_BLK_DEV_DM=y). sensord-extract and gnss-extract use it. Nothing is copied or written to super.
-- Open on the same tablet: large writes hang after 1.2-1.8 GB (1 GB with fsync passes at ~620 MB/s) and never resume; network stays up. Nothing in `dmesg -w` for about a minute, but this kernel has no hung-task detector and ramoops did not survive the key reset, so "silent" is not established. Clock scaling and dirty limits make no difference. WriteBooster is NOT ruled out (wb_on was read at idle).
+- Same tablet: 4 GB writes hung for good after 1.2, 1.8 and 1.5 GB (3 of 3; 1 GB with fsync passed at ~620 MB/s); network stayed up. Nothing in `dmesg -w` for about a minute, but this kernel has no hung-task detector and ramoops did not survive the key reset. Clock scaling off and lower dirty limits made no difference. Gone with 0106, see below.
 
 ## 2026-12-22: ADSP remote heap was reusable CMA (0106)
 
 - sm8250.dtsi in v7.4-rc5 declares adsp-rpc-remote-heap (8 MB) as `reusable`, and 7.4's fastrpc assigns all of it to the ADSP at probe. Page cache can land there once RAM fills, and the CPU then aborts on it. Fixed upstream in v7.4-rc7 (c5e78d1c30a5, `no-map`), backported as 0106. The DTB differs in that one property; Image and modules are unchanged.
-- Candidate for the write hang above: it depends on RAM filling, not on bytes written. Proof against: the same 4 GB write still hangs with 0106.
-- Next suspect if it does: UFS VCC. KLUDG4UHDB-B2D1 (UFS 3.1) runs at 2.960 V, stock lowers 3.x devices to 2.504 V after detection.
+- Tested on the SM-T970, boot image with only the DTB changed: two 8 GB writes passed (tools/ufs-watch.sh), free memory down to 69 and 77 MB, oops 0. CmaTotal 40960 -> 32768 kB. ADSP, CDSP and SLPI run, /dev/fastrpc-adsp is there.
+- Not shown: the abort itself was never seen in a log, and the files from the split vendor fix also came in between the hangs and the passes. Going back to boot-before-0106.img and repeating the 4 GB write would settle it.
+- The heap is handed over at probe since 9e47ad9c562e (in v7.4-rc5, not in v7.3), so the 7.3 builds did not have this.
+- If it ever comes back: UFS VCC is next. KLUDG4UHDB-B2D1 (UFS 3.1) runs at 2.960 V, stock lowers 3.x devices to 2.504 V after detection.
+- Open: taint 512 (a WARN) is set on every boot, before and after 0106; source not found yet.
 
 ## 2026-12-05 night: Linux 7.4-rc5 through `pacman -Syu`
 
