@@ -2,6 +2,13 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-22: Bluetooth LE controllers need UHID
+
+- An 8BitDo Ultimate 2C pairs and connects over Bluetooth, but RetroArch and PPSSPP do not see it. CONFIG_UHID was never set. BlueZ 5.88 hands LE input devices to the kernel only through /dev/uhid (hog_accept fails without it); classic ones fall back to hidp. The S Pen is not an input-hog device, so it was not affected.
+- tools/add-uhid.sh builds uhid.ko on the PC with the running kernel's own /proc/config.gz and loads it: no new boot image. In QEMU, with a small kernel of this tree: the module is byte-identical to one from a full build with UHID on, and a pretend LE pad (2dc8:301b) shows up as a gamepad with the button numbers of RetroArch's map. On the tablet: not run yet.
+- gts7xl_defconfig: UHID, HIDRAW, battery level, joydev, xpad and the PlayStation, Nintendo, Xbox, Steam and Logitech drivers, as in Arch Linux ARM's own kernel, plus RFCOMM and BNEP (open in TODO.md). HIDRAW is built in, so these come with the next kernel.
+- RetroArch: touch in the menus is off by default on Linux (`menu_pointer_enable`) and Arch has no package with its controller maps. tools/retroarch-setup.sh sets both up.
+
 ## 2026-12-22: split vendor broke firmware, sensors and GPS copies
 
 - On an SM-T970 whose stock super holds vendor in 8 extents, gts7xl-firstboot failed ("vendor is split into 8 pieces, not supported yet"), so no cs35l41 amp firmware; gts7xl-sensord-extract failed the same way, so no /vendor/etc/sensors. The SLPI also crash-loops on SNS_REG_INIT 0x62 there (220+ recoveries per boot); with the files in place it runs: 0 crashes, 12 sensors, monitor-sensor reports all 4 orientations. With the fix the amp firmware (4 loads, 0 errors), 51 vendor and 201 persist sensor files are in place on that tablet, and gnss-extract builds its root (32 files).
