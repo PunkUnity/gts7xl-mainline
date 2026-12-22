@@ -2,6 +2,12 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-22: split vendor broke firmware, sensors and GPS copies
+
+- On an SM-T970 whose stock super holds vendor in 8 extents, gts7xl-firstboot failed ("vendor is split into 8 pieces, not supported yet"), so no cs35l41 amp firmware; gts7xl-sensord-extract failed the same way, so no /vendor/etc/sensors and the SLPI crash-looped on SNS_REG_INIT 0x62 (220+ recoveries per boot).
+- Fix: `Part` in gts7xl-firstboot maps a logical partition read-only: one extent as a loop device as before, several as a read-only dm-linear table over super (dmsetup, CONFIG_BLK_DEV_DM=y). sensord-extract and gnss-extract use it. Nothing is copied or written to super.
+- Open on the same tablet: UFS writes stall silently after 1.2-1.8 GB of continuous writing (1 GB with fsync passes at ~620 MB/s); not WriteBooster (wb_on 0), clock scaling or dirty limits.
+
 ## 2026-12-05 night: Linux 7.4-rc5 through `pacman -Syu`
 
 - Kernel branch `gts7xl-7.4` (src/linux, worktree src/linux-74): v7.4-rc5 + our series, 99 of 101 applied (0075 UFS lane clocks and 0083 drm fence BUG dropped: upstream fixed both), max77705 PASS2 conflict resolved to upstream, misc/Makefile context, plus one fix: s5k-tab pad ops take `struct v4l2_subdev_client_info` (v7.4 API). Built with the tablet's config + olddefconfig, LOCALVERSION -1 -> 7.4.0-rc5-gts7xl-1; initramfs = the flashed one with mods/ swapped for 7.4 Wi-Fi modules (scratch swapmods.sh, same selection as stage1/assemble.sh).
