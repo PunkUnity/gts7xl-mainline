@@ -94,7 +94,7 @@ build() {
 		>> "$W/build.log" 2>&1 || { tail -n 20 "$W/build.log"; stop "the build failed"; }
 }
 # versions of tools that a C module does not use may differ, the PC gets updates
-settings() { grep -E '^(# )?CONFIG_' "$1" | grep -vE 'CONFIG_(PAHOLE_|BINDGEN|(HAVE_)?RUST)' | sort; }
+settings() { grep -E '^(# )?CONFIG_' "$1" | grep -vE 'CONFIG_(PAHOLE_|BINDGEN|OPENSSL_SUPPORTS_|(HAVE_)?RUST)' | sort; }
 cp "$W/tablet.config" "$O/.config"; build olddefconfig
 cp "$O/.config" "$W/before.config"
 "$BASE/linux/scripts/config" --file "$O/.config" -m UHID; build olddefconfig

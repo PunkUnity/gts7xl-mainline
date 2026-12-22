@@ -54,8 +54,9 @@ set_key menu_pointer_enable true          # touch in the menus
 set_key input_autodetect_enable true      # use the button maps
 set_key joypad_autoconfig_dir "$AUTO"
 set_key menu_swap_ok_cancel_buttons true  # lower button (A) = OK, right button (B) = back
-set_key rgui_browser_directory "$ROMS"    # where "Load Content" starts
-echo "ok: touch is on, the games folder is $ROMS"
+# where "Load Content" starts, unless you chose a folder yourself
+grep -qE '^rgui_browser_directory *= *"?[~/]' "$CFG" || set_key rgui_browser_directory "$ROMS"
+echo "ok: touch is on, the games folder is $(sed -n 's/^rgui_browser_directory *= *"\(.*\)"$/\1/p' "$CFG")"
 
 say "4/4 Look for the controller"
 PAD=
