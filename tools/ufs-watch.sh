@@ -1,7 +1,8 @@
 #!/bin/bash
 # gts7xl storage stall recorder. Run as root, best over ssh so the log leaves the tablet:
 #   bash ufs-watch.sh [seconds, default 600] [MB to write, default 0 = write nothing]
-#   KICK=1: after the last dump, ask the UFS driver for one host reset (debugfs)
+#   sudo KICK=1 bash ufs-watch.sh ...: after 3 minutes of stall, ask the UFS driver for
+#   one host reset, which also prints its registers (KICK must stand after sudo)
 # After start-up it needs no storage: bash builtins plus RAM copies of bash,
 # dmesg, tail and dd that are already running. No UFS query is sent once the
 # line "LIVE" is printed. The log is also in /dev/shm/ufsw/log.
@@ -12,6 +13,10 @@ export LC_ALL=C
 
 # --- stage 1: copy the tools to RAM and restart from there
 if [[ -z $UFSW_RAM ]]; then
+	if [[ -s $R/log ]]; then
+		{ read -r l <$R/pid; } 2>/dev/null && kill -0 "$l" 2>/dev/null && { echo "already running, log: $R/log"; exit 1; }
+		mv $R/log /dev/shm/ufsw-log.$EPOCHSECONDS; echo "the log of the last run is now $(ls -t /dev/shm/ufsw-log.* | head -n1)"
+	fi
 	rm -rf /dev/shm/ufsw; mkdir -p $R/bin $R/lib || exit 1
 	cp "$0" $R/run.sh || exit 1
 	for p in bash dmesg tail dd; do
@@ -24,6 +29,37 @@ if [[ -z $UFSW_RAM ]]; then
 		done < <(ldd "$b")
 	done
 	[[ -d $S/kernel/debug/clk ]] || mount -t debugfs none $S/kernel/debug
+	# The log leaves through sshd, sudo and maybe Tailscale. Lock the files they run
+	# from into memory, so a stalled disk cannot stop them. Ends with this script.
+	pids=$(pidof sshd tailscaled NetworkManager wpa_supplicant iwd systemd-resolved 2>/dev/null); p=$$
+	while (( p > 1 )); do pids+=" $p"; read -r _ p < <(grep '^PPid:' /proc/$p/status) || break; done
+	if type -P python3 >/dev/null; then
+		python3 -c '
+import ctypes, os, sys
+c = ctypes.CDLL(None, use_errno=True)
+c.prctl(1, 9)                                   # end together with the script
+c.mmap.restype = ctypes.c_void_p
+c.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_long]
+c.mlock.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+files = set()
+for pid in sys.argv[1:]:
+    try:
+        for l in open("/proc/%s/maps" % pid):
+            f = l.rstrip("\n").split(None, 5)
+            if len(f) == 6 and f[5].startswith("/") and "x" in f[1]: files.add(f[5])
+    except OSError: pass
+n = mb = 0
+for f in files:
+    try: fd = os.open(f, os.O_RDONLY); size = os.fstat(fd).st_size
+    except OSError: continue
+    a = c.mmap(None, size, 1, 1, fd, 0) if size else None
+    if a and a != ctypes.c_void_p(-1).value and c.mlock(a, size) == 0: n += 1; mb += size / 1048576
+    os.close(fd)
+print("connection held in memory: %d files, %d MB" % (n, mb), flush=True)
+z = os.open("/dev/null", os.O_RDWR); [os.dup2(z, i) for i in (0, 1, 2)]
+import signal; signal.pause()' $pids &
+		sleep 2
+	fi
 	export UFSW_RAM=1 KICK DISK OUT P S
 	exec $R/ld.so --library-path $R/lib $R/bin/bash $R/run.sh "$DUR" "$MB"
 fi
@@ -31,6 +67,7 @@ fi
 # --- stage 2: everything from RAM
 start(){ $R/ld.so --library-path $R/lib $R/bin/"$@" & }
 cd / || exit 1
+echo $$ >$R/pid
 exec 3>&1 </dev/null >$R/log 2>&1
 exec 9<> <(:)
 exec 7>/dev/null; [[ -c /dev/pmsg0 && $P == /proc ]] && exec 7>/dev/pmsg0
@@ -40,7 +77,9 @@ exec 3>&-        # nothing that later hangs may hold the ssh pipe open
 DMESGP=0; DDP=0
 # gts7xl-hw sets console level 1, which also keeps messages out of ramoops
 start dmesg -n 8
-trap 'start dmesg -n 1; nap 2; kill $DMESGP $TAILP 2>/dev/null' EXIT
+# in the background: on a stalled disk both hang, and then only they do
+clean(){ (( DDP )) || return; kill $DDP 2>/dev/null; ( rm -f "$OUT" ) & }
+trap 'clean; start dmesg -n 1; nap 2; kill $DMESGP $TAILP 2>/dev/null' EXIT
 trap 'echo "stopped by hand"; exit 130' INT TERM
 
 DBG=$S/kernel/debug
@@ -65,11 +104,11 @@ sample(){
 	for l in "${a[@]}"; do f=($l); [[ ${f[2]} == "$DISK" ]] && break; done
 	io=$(( f[3] + f[7] + ${f[14]:-0} + ${f[18]:-0} )) mbw=$(( f[9] / 2048 )) rq=${f[11]}
 	x=; { read -r x v <$S/block/$DISK/inflight; } 2>/dev/null; drv="${x:-?}/${v:-?}"
-	get $SD/device_busy busy; get $SD/iotmo_cnt tmo; get $SHOST/state hst
+	get $SD/device_busy busy; get $SD/iotmo_cnt tmo; get $SHOST/state hst; get $SD/state sdst
 	for f in $UFS/devfreq/*/target_freq; do get $f clk; done
-	{ mapfile -t a <$P/meminfo; } 2>/dev/null; free=0 dirty=0 wb=0
+	{ mapfile -t a <$P/meminfo; } 2>/dev/null; free=0 dirty=0 wb=0 cma=0
 	for l in "${a[@]}"; do read -r k v _ <<<"$l"; case $k in
-		MemFree:) free=$((v/1024));; Dirty:) dirty=$((v/1024));; Writeback:) wb=$((v/1024));; esac; done
+		MemFree:) free=$((v/1024));; CmaFree:) cma=$((v/1024));; Dirty:) dirty=$((v/1024));; Writeback:) wb=$((v/1024));; esac; done
 	{ mapfile -t a <$P/vmstat; } 2>/dev/null; rk=0 rd=0
 	for l in "${a[@]}"; do case $l in "pgscan_kswapd "*) rk=${l#* };; "pgscan_direct "*) rd=${l#* };; esac; done
 	{ mapfile -t a <$P/interrupts; } 2>/dev/null; irq=0
@@ -114,6 +153,9 @@ dump(){ local f c
 
 echo "===== SNAPSHOT ====="
 show $P/version
+show $P/cmdline
+H=$P/device-tree/reserved-memory/adsp-rpc-remote-heap
+if [[ -e $H/no-map ]]; then echo "heap=no-map (fixed)"; elif [[ -e $H/reusable ]]; then echo "heap=reusable (bug)"; else echo "heap=?"; fi
 echo "bash $BASH_VERSION, ufs=$UFS disk=$SD"
 for f in $S/module/ramoops/parameters/* $P/sys/vm/{dirty_*,min_free_kbytes,swappiness} $P/swaps \
 	$S/block/$DISK/queue/{scheduler,nr_requests,max_sectors_kb,write_cache,io_timeout,wbt_lat_usec} \
@@ -134,13 +176,14 @@ echo "===== KERNEL LOG so far, then live ====="
 start dmesg -w; DMESGP=$!
 nap 3
 echo "===== LIVE: io=completed requests rq=waiting in block layer drv=read/write in UFS driver tmo=timeouts ====="
-sample; last=$io; lastt=$EPOCHSECONDS; stage=0 stalled=0 n=0 low=$free ddend=0 end=$(( EPOCHSECONDS + DUR ))
-at=(8 45 150) keys=(wlm w wt)
+sample; last=$io; lastt=$EPOCHSECONDS; stage=0 stalled=0 nst=0 oops0=$oops n=0 low=$free ddend=0 end=$(( EPOCHSECONDS + DUR ))
+at=(8 45 150) keys=(wlm w tw)
 while (( EPOCHSECONDS < end )); do
 	sample; now=$EPOCHSECONDS
-	out "S $now io=$io mb=$mbw rq=$rq drv=$drv busy=$busy tmo=$tmo host=$hst clk=$clk irq=$irq dirty=$dirty wb=$wb free=$free scan=$rk/$rd oops=$oops taint=$taint io_$psi"
+	out "S $now io=$io mb=$mbw rq=$rq drv=$drv busy=$busy tmo=$tmo host=$hst disk=$sdst clk=$clk irq=$irq dirty=$dirty wb=$wb free=$free cma=$cma scan=$rk/$rd oops=$oops taint=$taint io_$psi"
 	(( free < low )) && low=$free
-	(( ++n == 5 && MB > 0 )) && { out "starting dd, $MB MB to $OUT"; start dd if=/dev/zero of="$OUT" bs=4M count=$((MB/4)) conv=fsync; DDP=$!; }
+	(( ++n == 5 && MB > 0 )) && { out "starting dd, $MB MB to $OUT"; start dd if=/dev/zero of="$OUT" bs=4M count=$((MB/4)) conv=fsync; DDP=$!; out "dd is process $DDP (named ld.so, like all tools of this recorder)"; }
+	(( n == 5 && MB == 0 )) && dump rehearsal wlm   # try every part of a dump once
 	ddrun=0; (( DDP )) && kill -0 $DDP 2>/dev/null && ddrun=1
 	# during the write only written data counts: small reads may still get through
 	prog=$io; (( ddrun )) && prog=w$mbw
@@ -149,8 +192,8 @@ while (( EPOCHSECONDS < end )); do
 		last=$prog lastt=$now stage=0
 	elif (( rq == 0 && wb == 0 && ddrun == 0 )); then lastt=$now
 	elif (( stage < 3 && now - lastt >= at[stage] )); then
-		(( stage == 0 )) && { stalled=1; end=$(( now + 260 )); out "STALL: no progress for $(( now - lastt )) s. Leave it alone for 4 minutes."; }
-		dump "t+${at[stage]}" ${keys[stage]}; stage=$(( stage + 1 ))
+		(( stage == 0 )) && { stalled=1; (( ++nst == 1 )) && end=$(( now + 260 )); out "STALL: no progress for $(( now - lastt )) s. Leave it alone for 4 minutes."; }
+		(( nst <= 3 )) && dump "t+${at[stage]}" ${keys[stage]}; stage=$(( stage + 1 ))
 	elif (( stage == 3 && now - lastt >= 180 )); then
 		stage=4
 		if (( KICK )); then out "KICK: asking for a UFS host reset"
@@ -162,9 +205,11 @@ while (( EPOCHSECONDS < end )); do
 	nap 1
 done
 out "lowest free memory: $low MB, kernel errors: oops=$oops taint=$taint"
+oops=$((oops-oops0))
 if (( stalled )); then out "===== CAPTURE COMPLETE, storage still stalled ====="
-elif (( DDP )); then
-	if kill -0 $DDP 2>/dev/null; then out "===== TIME IS UP, the write is still running ====="
-	elif wait $DDP; then out "===== WRITE-TEST-PASSED, $MB MB ====="; rm -f "$OUT"
-	else out "===== WRITE FAILED with an error, storage still answers ====="; rm -f "$OUT"; fi
-else out "===== DONE, storage works ====="; fi
+elif [[ $sdst != @(running|\?) ]]; then out "===== CAPTURE COMPLETE, the kernel gave up on the disk ($sdst) ====="
+elif (( ! DDP )); then out "===== DONE, storage works ====="
+elif kill -0 $DDP 2>/dev/null; then out "===== TIME IS UP, the write is still running, it stalled $nst times ====="
+elif ! wait $DDP; then out "===== WRITE FAILED with an error, stalled $nst times, new kernel errors $oops ====="
+elif (( nst || oops )); then out "===== NOT PASSED: $MB MB were written, but it stalled $nst times, new kernel errors $oops ====="
+else out "===== WRITE-TEST-PASSED, $MB MB, no stall ====="; fi
