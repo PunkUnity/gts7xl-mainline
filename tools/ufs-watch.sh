@@ -157,7 +157,6 @@ dump(){ local f c
 
 echo "===== SNAPSHOT ====="
 show $P/version
-show $P/cmdline
 H=$P/device-tree/reserved-memory/adsp-rpc-remote-heap
 if [[ -e $H/no-map ]]; then echo "heap=no-map (fixed)"; elif [[ -e $H/reusable ]]; then echo "heap=reusable (bug)"; else echo "heap=?"; fi
 echo "bash $BASH_VERSION, ufs=$UFS disk=$SD"
@@ -180,7 +179,7 @@ echo "===== KERNEL LOG so far, then live ====="
 start dmesg -w; DMESGP=$!
 nap 3
 echo "===== LIVE: io=completed requests rq=waiting in block layer drv=read/write in UFS driver tmo=timeouts ====="
-sample; last=$io; lastt=$EPOCHSECONDS; stage=0 stalled=0 nst=0 oops0=$oops n=0 low=$free ddend=0 end=$(( EPOCHSECONDS + DUR ))
+sample; last=$io; lastt=$EPOCHSECONDS; stage=0 stalled=0 nst=0 oops0=$oops n=0 low=$free ddend=0 end=$(( EPOCHSECONDS + DUR )) hard=$(( EPOCHSECONDS + DUR + 600 ))
 at=(8 45 150) keys=(wlm w tw)
 while (( EPOCHSECONDS < end )); do
 	sample; now=$EPOCHSECONDS
@@ -196,8 +195,8 @@ while (( EPOCHSECONDS < end )); do
 		last=$prog lastt=$now stage=0
 	elif (( rq == 0 && wb == 0 && ddrun == 0 )); then lastt=$now
 	elif (( stage < 3 && now - lastt >= at[stage] )); then
-		(( stage == 0 )) && { stalled=1; (( ++nst == 1 )) && end=$(( now + 260 )); out "STALL: no progress for $(( now - lastt )) s. Leave it alone for 4 minutes."; }
-		(( nst <= 3 )) && dump "t+${at[stage]}" ${keys[stage]}; stage=$(( stage + 1 ))
+		(( stage == 0 )) && { stalled=1; (( nst++ )); (( end < now + 260 )) && end=$(( now + 260 )); (( end > hard )) && end=$hard; out "STALL: no progress for $(( now - lastt )) s. Leave it alone for 4 minutes."; }
+		(( nst <= 3 || stage > 0 )) && dump "t+${at[stage]}" ${keys[stage]}; stage=$(( stage + 1 ))
 	elif (( stage == 3 && now - lastt >= 180 )); then
 		stage=4
 		if (( KICK )); then out "KICK: asking for a UFS host reset"
