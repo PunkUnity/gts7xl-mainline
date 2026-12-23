@@ -7,12 +7,14 @@
 # linux-patches/, config/gts7xl_defconfig and config/gaming.config. The result is what
 # .github/workflows/build.yml makes: the pacman package linux-gts7xl with kernel, modules
 # and a boot image with rescue mode. Only the RAM installer is left out.
+# The compilers are found on the PC or downloaded into the work folder: Arm's for C, and
+# for binder (Waydroid, DroidLoom) kernel.org's Rust and bindgen. Nothing is installed.
 # Without user@tablet it only builds. Downloads and compiled files stay in the work
 # folder, so the next build is quick. tools/install-kernel.sh does the part on the tablet.
 set -Eeuo pipefail
 export LC_ALL=C
 SELF=$(realpath "$0"); REPO=$(dirname "$(dirname "$SELF")")
-[ $# = 1 ] || [ $# = 2 ] || { sed -n '2,11s/^# \?//p' "$SELF"; exit 1; }
+[ $# = 1 ] || [ $# = 2 ] || { sed -n '2,13s/^# \?//p' "$SELF"; exit 1; }
 mkdir -p "$1"; W=$(realpath "$1"); T=${2:-}; LOG=$W/build.log
 say() { printf '\n>>> %s\n' "$*"; echo ">>> $*" >> "$LOG"; }
 ok() { echo "ok: $*"; }
@@ -22,7 +24,7 @@ exec 9> "$W/lock"; flock -n 9 || stop "this script is already running"
 : > "$LOG"
 [[ $W =~ ^/[A-Za-z0-9_./@+-]+$ ]] && [ ${#W} -le 80 ] || stop "use a short folder name without spaces, for example ~/tabkernel"
 
-KERNEL_TAG=; KERNEL_COMMIT=; BUILD=
+KERNEL_TAG=; KERNEL_COMMIT=; BUILD=; RUST_NAME=; RUST_SHA=; BINDGEN_VERSION=; BINDGEN_SHA=
 . "$REPO/config/linux.version"
 L=$W/linux; O=$L/build; I=$W/initramfs; M=$W/modroot; P=$W/package
 DTB=qcom/sm8250-samsung-gts7xlwifi.dtb
@@ -63,7 +65,7 @@ if [ -n "$T" ]; then
 	ok "it runs $(tab "$T" 'echo "$(uname -r), battery $(cat /sys/class/power_supply/*/capacity 2> /dev/null | head -n1) %"')"
 fi
 
-say "1/6 Compiler"
+say "1/6 Compilers"
 GCC=; rm -rf "$W/toolchain.new"
 while read -r g; do
 	# One that was only half unpacked still tells its version
@@ -81,10 +83,49 @@ if [ -z "$GCC" ]; then
 	[ "$("$GCC" --version | head -n1)" = "$GCC_VERSION" ] || stop "the downloaded compiler does not run"
 fi
 CROSS=${GCC%gcc}; ok "$GCC"
+
+RUST=; rm -rf "$W/rust.new"
+while read -r r; do
+	r=${r%/bin/rustc}
+	# The folder's name is the version. Complete: it compiles, and all three parts are there
+	[[ $r != *[[:space:]]* ]] && [ -e "$r/lib/libclang.so" ] && [ -e "$r/lib/rustlib/src/rust/library/core/src/lib.rs" ] &&
+		echo 'fn main() {}' | "$r/bin/rustc" -o "$W/rusttest" - 2> /dev/null && { RUST=$r; break; }
+done < <(find "$W/rust" "$HOME" /opt -maxdepth 6 -path "*/$RUST_NAME/bin/rustc" 2> /dev/null || true)
+if [ -z "$RUST" ]; then
+	echo "downloading Rust from kernel.org, about 235 MB"
+	get "$W/$RUST_NAME.tar.xz" "$RUST_SHA" "https://www.kernel.org/pub/tools/llvm/rust/files/$RUST_NAME.tar.xz"
+	rm -rf "$W/rust"; mkdir "$W/rust.new"
+	tar -xJf "$W/$RUST_NAME.tar.xz" -C "$W/rust.new"
+	mv "$W/rust.new" "$W/rust"
+	RUST=$W/rust/$RUST_NAME
+	echo 'fn main() {}' | "$RUST/bin/rustc" -o "$W/rusttest" - 2>> "$LOG" || stop "the downloaded Rust does not run"
+fi
+ok "$RUST"
+export LIBCLANG_PATH=$RUST/lib # bindgen reads the kernel's C headers with it
+BINDGEN=
+for b in "$W/bindgen/bin/bindgen" "$(command -v bindgen || true)"; do
+	[[ $b != *[[:space:]]* ]] && [ "$("$b" --version 2> /dev/null)" = "bindgen $BINDGEN_VERSION" ] && { BINDGEN=$b; break; }
+done
+if [ -z "$BINDGEN" ]; then
+	echo "making bindgen, one or two minutes"
+	get "$W/bindgen-cli-$BINDGEN_VERSION.crate" "$BINDGEN_SHA" "https://static.crates.io/crates/bindgen-cli/bindgen-cli-$BINDGEN_VERSION.crate"
+	rm -rf "$W/bindgen" "$W/bindgen.new"; mkdir "$W/bindgen.new"
+	tar -xzf "$W/bindgen-cli-$BINDGEN_VERSION.crate" -C "$W/bindgen.new"
+	# Its own CARGO_HOME: the PC's Rust and ~/.cargo stay as they are
+	CARGO_HOME=$W/bindgen.new/cargo RUSTC=$RUST/bin/rustc "$RUST/bin/cargo" install --locked \
+		--path "$W/bindgen.new/bindgen-cli-$BINDGEN_VERSION" --target-dir "$W/bindgen.new/target" --root "$W/bindgen" >> "$LOG" 2>&1 ||
+		{ tail -n 5 "$LOG"; stop "could not make bindgen"; }
+	rm -rf "$W/bindgen.new"
+	BINDGEN=$W/bindgen/bin/bindgen
+fi
+ok "$BINDGEN"
+# KRUSTFLAGS: Rust's messages name their source file. Without it this PC's folders are in the kernel
 mk() {
 	make -C "$L" O=build ARCH=arm64 CROSS_COMPILE="$CROSS" LOCALVERSION="-$BUILD" \
+		RUSTC="$RUST/bin/rustc" HOSTRUSTC="$RUST/bin/rustc" RUSTFMT="$RUST/bin/rustfmt" BINDGEN="$BINDGEN" \
+		KRUSTFLAGS="--remap-path-prefix=$RUST/lib/rustlib/src/rust=/rust" \
 		KBUILD_BUILD_USER=gts7xl KBUILD_BUILD_HOST=mainline KBUILD_BUILD_TIMESTAMP="@$STAMP" -j"$(nproc)" "$@" \
-		>> "$LOG" 2>&1 || { grep -nE '(error|Error|undefined|No rule)' "$LOG" | tail -n 15; stop "the build failed"; }
+		>> "$LOG" 2>&1 || { grep -nE '(error|Error|undefined|No rule|^\*\*\* )' "$LOG" | tail -n 15; stop "the build failed"; }
 }
 
 say "2/6 Linux $KERNEL_TAG and our patches"
@@ -124,12 +165,14 @@ install -m755 "$REPO/initramfs/init" "$I/init"
 "$GCC" -static -O2 -o "$I/bin/usbroute" "$REPO/tools/usbroute.c" >> "$LOG" 2>&1
 "$GCC" -static -O2 -o "$I/bin/reboot-recovery" "$REPO/tools/rr.c" >> "$LOG" 2>&1
 cp "$REPO"/config/{gts7xl_defconfig,gaming.config} "$L/arch/arm64/configs/"
+mk rustavailable
 mk gts7xl_defconfig gaming.config
 "$L/scripts/config" --file "$O/.config" --set-str INITRAMFS_SOURCE ../../initramfs \
 	--set-val INITRAMFS_ROOT_UID "$(id -u)" --set-val INITRAMFS_ROOT_GID "$(id -g)"
 mk olddefconfig
 MISSING=$(grep -vxFf "$O/.config" "$REPO/config/gaming.config" | grep '^CONFIG_' || true)
 [ -z "$MISSING" ] || stop "these settings did not arrive: $MISSING"
+grep -qx CONFIG_ANDROID_BINDER_IPC_RUST=y "$O/.config" || stop "binder is not in the settings, so Waydroid and DroidLoom would not work"
 mk prepare
 K=$(cat "$O/include/config/kernel.release")
 [[ $K =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?-gts7xl-[0-9]+$ ]] || stop "unexpected kernel name $K"
