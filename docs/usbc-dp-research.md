@@ -1,6 +1,6 @@
 # USB-C host and DisplayPort Alt Mode: research and plan
 
-Nothing here has run on a tablet. Facts come from source. Unverified claims say so.
+The plan (up to "Top uncertainties") was written on 2026-11-04, before anything ran on a tablet. Its facts come from source; unverified claims say so. Since 2026-11-07 host mode, charging and HDMI work: see the "Results" sections at the end.
 
 Sources, cited below as:
 - `S:` Samsung T970 GPL kernel, shezik/samsung-kernel-T970XXS7DXH1, branch `dev`, 0389517ca61a. `DT:` is `arch/arm64/boot/dts/samsung/gts7xl/kona-sec-gts7xlwifi-eur-overlay-r06.dts` in that tree (decompiled, numeric phandles).
@@ -22,7 +22,7 @@ Sources, cited below as:
 Code must obey these. 0053 enforces the first three with an opcode allowlist and a regmap write table.
 
 1. Never send firmware-update traffic: no 0xD0 at 0x25 reg 0x21, no opcode 0xD1 RAM test, no `BOOT_FLASH` stream, no `fw_update` attribute. Samsung's path is `S:drivers/mfd/max77705.c:456-978`; do not port it. The CCIC reset (`0x80 = 0x0F` at 0x25, X ADR-003) is out too.
-2. Never request a PD voltage above what `gts7xl-charge-control` uses: fixed PDO, 9 V, 1.65 A. No PPS or APDO (0x3A, 0x3B, 0x3C).
+2. Never request a PD voltage above what `gts7xl-charge-control` uses: fixed PDO, 9 V, 1.65 A. No PPS or APDO (0x3A, 0x3B, 0x3C). (Since December the kernel uses PPS for direct charging, with its own limits: 0091, 0093, 0094.)
 3. Otherwise read or configure only. New opcodes join an allowlist with their exact payload.
 4. Boost off before any reboot or shutdown. On the S8+ a reboot with the boost running left the tablet dark until a charger was attached (X `max77705-charger-otg-shutdown.patch`). 0052 and 0053 both handle this.
 5. Boost and charger input never together. The boost keeps the buck on: OR in the OTG bits (0x5 to 0xF), never mode 0xA, which drops the buck (X ADR-003; stock's mode 0xA path is `S:drivers/battery_v2/max77705_charger.c:1590`). Stock limit is 900 mA (`:906-909`), which mainline's charger already sets at probe.

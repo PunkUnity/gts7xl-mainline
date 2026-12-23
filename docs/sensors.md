@@ -6,15 +6,15 @@ On the Tab S7+ the motion, compass and light sensors are not wired to the CPU. T
 
 | Sensor | Chip | Bus (DSP side) | State |
 |---|---|---|---|
-| Accelerometer + gyroscope | ST LSM6DSO | I3C 1 | ✅ auto-rotate through iio-sensor-proxy; gyro as IIO `ssc-gyro` (0072, tested 2026-11-08) |
-| Magnetometer | AKM AK0991x | DSP | ✅ listed, streams; raw as IIO `ssc-magn`, heading as `ssc-compass` → iio-sensor-proxy Compass (0072, tested 2026-11-08) |
+| Accelerometer + gyroscope | ST LSM6DSO | I3C 1 | ✅ auto-rotate through iio-sensor-proxy; gyro as IIO `ssc-gyro` (0071, tested 2026-11-08) |
+| Magnetometer | AKM AK0991x | DSP | ✅ listed, streams; IIO `ssc-magn`, calibrated since 2026-12-05, heading as `ssc-compass` → iio-sensor-proxy Compass (0071, tested 2026-11-08) |
 | Ambient light | Vishay VEML3328 (instance 0) | I2C 4, 0x10 | ✅ auto-brightness through iio-sensor-proxy |
 | Virtual: gravity, rotation vector, game rotation vector, gyro/mag calibration, motion detect, tilt | DSP algorithms | | ✅ listed |
 | Second light sensor (veml3328_1) | VEML3328 | I2C 5, 0x10 | ❌ never probes |
 | RGB channel | VEML3328 | | ❌ not listed |
 | `bridge_driver_0` (probably the keyboard cover lid-angle link) | unknown | I2C 7, 0x2a, irq 59 | ❌ never probes |
 | `device_orient` | DSP algorithm | | ❌ not listed (not needed, see below) |
-| Hall sensor for the cover | gpio157 | CPU | 🟡 lid switch, no reaction to the keyboard cover |
+| Hall sensor for the cover | gpio157 | CPU | Not used: it never reacts to the keyboard cover. The cover reports closed and open over pogo instead (0062, 0063), see [keyboard-cover.md](keyboard-cover.md) |
 
 Check on the tablet with `sudo gts7xl-sensord --list`. Stream with `sudo gts7xl-sensord --stream accel` (also `gyro`, `mag`, `rotv`, `ambient_light`).
 
@@ -32,10 +32,11 @@ Check on the tablet with `sudo gts7xl-sensord --list`. Stream with `sudo gts7xl-
 2. **Firmware and config**: `gts7xl-sensord-extract` copies `slpi.mbn` and the sensor registry/config from this tablet's own stock partitions, read-only. Nothing is redistributed. It runs once, from `gts7xl-sensord-setup.service`, then starts the DSP.
 3. **`gts7xl-sensord --serve`** (`gts7xl-sensord-fs.service`): while booting, the DSP asks the CPU for files (registry, configs, `soc0` platform info) over a reverse FastRPC tunnel. Android's `sscrpcd` normally does this; sensord does it from `/var/lib/gts7xl-sensord`.
 4. **`gts7xl-sensord --uinput`** (`gts7xl-sensord-accel.service`): streams the accelerometer at 20 Hz into a uinput device called `gts7xl-sensord accelerometer`. A udev rule tags it `ID_INPUT_ACCELEROMETER` with the measured mount matrix, and iio-sensor-proxy's input-accel driver works out the orientation.
-5. **`gts7xl-sensord-motion`** (`gts7xl-sensord-motion@{gyro,mag,compass}.service`, `linux-patches/0072`): the same idea for the motion sensors. `ssc-motion-bridge` makes three IIO devices:
+5. **`gts7xl-sensord-motion`** (`gts7xl-sensord-motion@{gyro,mag,compass}.service`, `linux-patches/0071`, `0072`): the same idea for the motion sensors. `ssc-motion-bridge` makes three IIO devices:
    - `ssc-gyro`: `in_anglvel_{x,y,z}_input` in rad/s, from the SSC `gyro` sensor (as the DSP reports it; `gyro_cal` bias not applied).
-   - `ssc-magn`: `in_magn_{x,y,z}_input` in gauss (SSC `mag` µT / 100; `mag_cal` bias not applied).
+   - `ssc-magn`: `in_magn_{x,y,z}_input` in gauss (SSC `mag` µT / 100, minus the bias from the DSP's `mag_cal`). It learns from a few figure-8s and stays in the registry; raw values until then.
    - `ssc-compass`: `in_rot_from_north_magnetic_tilt_comp_raw` in millidegrees (scale 0.001) plus a buffer. The heading comes from the DSP's fused rotation vector (`rotv`, which uses its own magnetometer calibration): the direction the top edge (camera edge in landscape, sensor +X) points, clockwise from magnetic north. iio-sensor-proxy's `iio-buffer-compass` driver reads the buffer; its Compass D-Bus interface is meant for GeoClue. `rotv` streams only while a reader has the buffer enabled.
+
    Gyro and magnetometer stream all the time (10 Hz requested, or the DSP's minimum if higher) and are written at most 10 times a second. No desktop reads a gyroscope; any IIO reader (`iio_info`, `iio_attr`, plain `cat`) can. To turn one off: `sudo systemctl mask gts7xl-sensord-motion@gyro`.
 6. **`gts7xl-sensord-light`** (`gts7xl-sensord-light.service`): streams ambient light and writes the lux value into `ssc-light-bridge` (`linux-patches/0047`), a tiny IIO device with a writable `in_illuminance_input`. iio-sensor-proxy treats it like any IIO light sensor.
 7. udev starts all of this whenever `/dev/fastrpc-sdsp` appears (`71-gts7xl-sensord-start.rules`), so it also recovers after a DSP restart.

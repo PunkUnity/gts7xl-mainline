@@ -1,6 +1,6 @@
 # Book Cover Keyboard
 
-Samsung's Book Cover Keyboard (EF-DT970) connects through the pogo pins. It contains an STM32 microcontroller that talks to the tablet over I2C (bus 9, address 0x2a). The driver is `drivers/input/keyboard/samsung-stm32-pogo.c` (`linux-patches/0004`, `0030`, `0046`, `0048`).
+Samsung's Book Cover Keyboard (EF-DT970) connects through the pogo pins. It contains an STM32 microcontroller that talks to the tablet over I2C (bus 9, address 0x2a). The driver is `drivers/input/keyboard/samsung-stm32-pogo.c` (`linux-patches/0004`, `0030`, `0046`, `0048`, `0062`).
 
 **Never write to the keyboard's MCU** (firmware update or test commands). There is no recovery path if it breaks. Reading is fine.
 
@@ -14,6 +14,7 @@ Samsung's Book Cover Keyboard (EF-DT970) connects through the pogo pins. It cont
 
 ## How attach and detach work
 
+- Closing: the cover sends hall packets over pogo. The driver reports them as `SW_LID` (`0062`): closing sleeps, opening wakes. The tablet's own hall sensor (`gpio157`) never reacts to this cover and is not used (`0063`).
 - `gpio43` is the connect line, high while the cover is attached. On a low level the driver cuts the cover's 3.3 V supply (`pogo_vdd_3v3`), as stock does. Once the line has been stable for 250 ms it powers the cover again. This is how the keyboard comes back by itself after the line drops.
 - The tablet mode switch follows the same line, but only after 2 s without changes. Short dips during trackpad use (below) therefore don't flip the desktop into tablet mode.
 - Desktops use the switch directly: KDE (touch mode "Automatic") and GNOME enter tablet mode when the cover comes off. KDE's default auto-rotate setting only rotates in tablet mode.
@@ -22,11 +23,11 @@ Samsung's Book Cover Keyboard (EF-DT970) connects through the pogo pins. It cont
 ## Trackpad
 
 - Axes: the controller's raw x/y already match the pointer directions (`0046`). An older rotation, copied from the stock driver, was wrong for this cover.
-- **Known issue: stalls.** The pointer stops for 0.2 to 5 s at a time. On the stock kernel this happens too, except on One UI.
+- **Stalls: gone since 2026-11-07**, first seen after the PMIC interrupt pin fix (`0051`). That this fix is the cause is not confirmed. Before, the pointer stopped for 0.2 to 5 s at a time, on the stock kernel too, except on One UI. The rest of this section is the research from 2026-11-04, kept in case the stalls come back.
 
-### Why it stalls (best current theory)
+### Why it stalled (theory of 2026-11-04)
 
-From the cover's MCU firmware (read-only analysis, details on the `trackpad-research` branch, `docs/trackpad-research.md`):
+From the cover's MCU firmware (read-only analysis, details on JeyKul's `trackpad-research` branch, `docs/trackpad-research.md`):
 
 1. During touch, the MCU periodically reads the lid angle from the tablet's sensor DSP, over a separate link.
 2. Each read waits up to 3 × 10 ms per transfer, so with no answer from the DSP the MCU's main loop blocks for about 90 ms per cycle, and its input queue backs up.
@@ -39,7 +40,7 @@ Test C (60 s of finger movement each, gaps over 150 ms in the event stream):
 | running | 8 s | ~9 s (31 s including one long pause) |
 | stopped | 47 s | 42 s |
 
-A running DSP cuts the stalls about 3–5×, in both orders. The remaining fix is to get `bridge_driver_0` (DSP I2C bus 7, address 0x2a) to probe. It probably needs one more power rail, see the rails section of [sensors.md](sensors.md).
+A running DSP cuts the stalls about 3–5×, in both orders. `bridge_driver_0` (DSP I2C bus 7, address 0x2a) still does not probe. It probably needs one more power rail, see the rails section of [sensors.md](sensors.md).
 
 ## Measuring stalls yourself
 

@@ -22,7 +22,7 @@ Build: `make`. Tests, no hardware needed: `make check`. Install: `make install i
 - `src/main.c`: command line, streaming, uinput
 - `tools/gts7xl-sensord-extract`: copies this tablet's firmware and sensor files, read-only
 - `dist/`: systemd units, udev rules, `gts7xl-sensord-light` (light value into the kernel's `ssc-light-bridge` IIO device), `gts7xl-sensord-motion` (gyro, magnetometer and compass heading into `ssc-motion-bridge`)
-- `linux-patches/0043`-`0045`, `0047` and `0067` in the repo: DSP, power rails, light bridge, motion bridge
+- `linux-patches/0043`-`0045`, `0047`, `0071` and `0072` in the repo: DSP, power rails, light bridge, motion bridge
 - `docs/RESEARCH.md`: facts with sources, licence decisions
 
 ## Why uinput

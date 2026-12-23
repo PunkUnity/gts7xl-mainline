@@ -11,4 +11,4 @@ One line per change; times in ms (p50 / p99).
 Findings:
 - TE works: `te_rd_ptr` IRQs at 60/s match `pp_done` (DPU core_irq in debugfs). Vsync source `mdp_vsync_p` (gpio66).
 - SurfaceFlinger composes on DPU planes (usesDeviceComposition=true, no client composition).
-- The app waits ~13 ms in dequeueBuffer: one frame of latency in the buffer queue, not jitter. 120 Hz would halve it (half-screen bug at 120 Hz first).
+- The app waits ~13 ms in dequeueBuffer: one frame of latency in the buffer queue, not jitter. 120 Hz would halve it. The half-screen bug at 120 Hz was fixed on 2026-11-16 (`linux-patches/0087`, `0088`); no timing at 120 Hz has been written down yet.

@@ -1,5 +1,18 @@
 # Suspend drain: findings so far
 
+## Where it stands (2026-12-06, kernel 7.4.0-rc5-gts7xl)
+
+- Sleep (s2idle) works, but the chip never reaches its deep sleep: `aosd`, `cxsd` and `ddr` stay 0 in every run.
+- Ten minutes asleep with ADSP, CDSP and SLPI asleep the whole time: 164 mA. A 5 minute run in November gave about 120 mA. Stock One UI: 15 to 30 mA.
+- Linux's own votes are cleaned up (0074-0076, 0102-0105, and the sleep set empty with tools/sleep-debug). The drain did not change. What still holds CX is unknown.
+- The DSPs sleep now: the ADSP since 0102 and 0103, the SLPI since `gts7xl-sleep` stops the sensor streams and their file service.
+- Left to test: the parts stock starts and we don't (IPA, SPSS, NPU, CVP, Venus), now with all three DSPs asleep. And the "Attach a driver to GMU" series for the GPU.
+- Not measured on v7.4 yet.
+
+The newest results are in NOTES.md, 2026-12-06. The tools are in [tools/sleep-debug](../tools/sleep-debug/README.md). The rest of this page is the older record, oldest first.
+
+## 2026-11-08: first findings
+
 Device: Tab S7+ (SM8250), kernel 7.3.0-gts7xl #85, Arch, KDE PowerDevil. Notes handed over 2026-11-08 from the parallel research session (drain logger on branch `suspend-drain`).
 
 ## Symptom
@@ -30,7 +43,7 @@ Everything up to the RPMh sleep vote works, but something keeps an active CX/MX 
 4. PCIe Wi-Fi (ath11k) keeping pcie_0 and CX up.
 5. Apps RSC sleep/wake TCS never used (solver not running).
 
-## Next tests (rerun the 60 s sleep test after each, watch aosd/cxsd)
+## Next tests, as planned then (rerun the 60 s sleep test after each, watch aosd/cxsd)
 - Remove `clk_ignore_unused` if present.
 - `log_buf_len=4M`, then grep the boot log for cmd-db, rpmh, rsc, aoss, psci, cpuidle.
 - Stop remoteprocs one at a time.
@@ -40,6 +53,9 @@ Everything up to the RPMh sleep vote works, but something keeps an active CX/MX 
 - Compare apps_rsc and its TCS config with mainline sm8250.dtsi.
 
 ## Sleep test (root)
+
+`tools/sleep-debug/sleeptest.sh` does this and more. By hand:
+
 ```sh
 Q=/sys/kernel/debug/qcom_stats
 for s in aosd cxsd ddr; do echo $s; cat $Q/$s; done
@@ -57,7 +73,7 @@ Measured with the fuel gauge `charge_counter` over a 600 s `systemctl suspend` (
 
 **Stock reference (One UI + Magisk):** suspends `deep` at about 15–30 mA, Wi-Fi up. Screen-off but awake: 130–155 mA, which is our suspended level. One UI boots ipa_fws, ipa_uc, npu, adsp, cdsp, venus, spss, cvpss, slpi and a650_zap.
 
-**TWRP baseline (Samsung 4.19 kernel, no subsystems loaded):** a forced `deep` suspend for 150 s by RTC alarm sleeps the apps side the whole time (`rpmh_stats/master_stats` APSS count 1, 150 s). `system_sleep` aosd/cxsd/ddr stay **0**. So Samsung's own kernel does not collapse CX either when the subsystems are not running. The blocker is a subsystem that is not booted, or booted but awake. It is not a mainline kernel bug. (TWRP suspend aborts with USB attached: `msm-dwc3 USB is outside LPM`.)
+**TWRP baseline (Samsung 4.19 kernel, no subsystems loaded):** a forced `deep` suspend for 150 s by RTC alarm sleeps the apps side the whole time (`rpmh_stats/master_stats` APSS count 1, 150 s). `system_sleep` aosd/cxsd/ddr stay **0**. So Samsung's own kernel does not collapse CX either when the subsystems are not running. The blocker then looked like a subsystem that is not booted, or booted but awake. Later runs found votes held by the kernel too (2026-12-06, 0105), so mainline had a part in it. With those gone the drain stayed the same. (TWRP suspend aborts with USB attached: `msm-dwc3 USB is outside LPM`.)
 
 **Brought up on mainline for the first time** (WIP in `linux-patches/wip/`, loader in `tools/pas-loader/`):
 - IPA v4.5 + uC (`ipa-sm8250-apq.patch`, DT node `ipa-node.dts`):

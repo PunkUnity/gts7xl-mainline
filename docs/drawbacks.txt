@@ -1,1 +1,1 @@
-Very usable day to day. Drawbacks for now: sleep is weak (s2idle at about 120 mA, no AOSS/DDR sleep yet; stock reaches single-digit mA), a few features are still missing (see the grid), and small bugs such as S Pen Bluetooth and a slight S Pen offset at the bottom edge.
+Very usable day to day. Drawbacks for now: sleep is weak (s2idle at about 120 to 165 mA, no AOSS/DDR sleep yet; stock reaches 15 to 30 mA), a few features are still missing (see the grid), and small bugs such as a slight S Pen offset at the bottom edge.
