@@ -102,13 +102,16 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 
 ## Documentation
 
-- [docs/README.md](docs/README.md): list of all pages, start here
+- [docs/TABLET-GUIDE.md](docs/TABLET-GUIDE.md): the guide for users, step by step
+- [docs/README.md](docs/README.md): list of all pages
 - [NOTES.md](NOTES.md): dated findings, newest first
 - [TODO.md](TODO.md): open work, most important first
 - [HELP.md](HELP.md): problems we are stuck on and can't work out ourselves. Ideas and PRs welcome
 - [docs/testing.md](docs/testing.md): tests, among them what to check after a new kernel
 
 ## Installing
+
+The short version, for those who know TWRP. Step by step, with backups and the way back: [docs/TABLET-GUIDE.md](docs/TABLET-GUIDE.md).
 
 Every build is a prerelease under [Releases](https://github.com/JeyKul/gts7xl-mainline/releases), named `installer-<run>`. Requires an unlocked bootloader and TWRP. This erases all data on the tablet. So far this was tested on one tablet with a locally served installer; the published build has not been tested end to end.
 

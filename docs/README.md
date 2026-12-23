@@ -4,6 +4,7 @@ What works today is in the status tables of the main [README](../README.md). The
 
 ## Start here
 
+- [TABLET-GUIDE.md](TABLET-GUIDE.md): the guide for users. From the stock tablet to daily use, step by step, and back.
 - [NOTES.md](../NOTES.md): dated findings, newest first. If a page and a newer note disagree, the note is right.
 - [TODO.md](../TODO.md): open work, most important first.
 - [HELP.md](../HELP.md): what we can't solve without outside help.
