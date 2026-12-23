@@ -14,7 +14,7 @@ Read against this repository at ec80155. Nothing new was run on the tablet. The 
 ## 2026-12-23: gaps found while rereading
 
 - Long writes: run the 8 GB test (tools/ufs-watch.sh, steps in docs/testing.md) before a large install on a new kernel or device tree. The hang of 2026-12-22 looked like a storage fault. Clock scaling and dirty limits were the wrong track; it was gone with 0106. The cause is likely, not proven, see that entry. UFS VCC (2.960 V, stock 2.504 V) is the next thing to check if it comes back.
-- A pacman run that was cut off can leave `db.lck` and half package entries. The lock stops every later install. A half entry stops every install of that package. tools/install-kernel.sh cleans them up for its own run. By hand: docs/TABLET-GUIDE.md, "pacman was cut off". In short: remove the lock only if no pacman runs. `pacman -Dk` names the broken entries ("description file is missing"). Reinstalling over such an entry fails. Move its folder out of /var/lib/pacman/local first, then install the package again with `--overwrite` for its files. Tried with a test package and an empty database on the PC, not on the tablet.
+- A pacman run that was cut off can leave `db.lck` and half package entries. The lock stops every later install. A half entry stops every install of that package. tools/install-kernel.sh cleans them up for its own run. By hand: docs/TABLET-GUIDE.md, "pacman was cut off". In short: remove the lock only if no pacman runs. `pacman -Dk` names the broken entries ("description file is missing"). Reinstalling over such an entry fails. Move its folder out of /var/lib/pacman/local first, then install the package again with `--overwrite` for its files. Repaired this way on the tablet on 2026-12-22 (perf, ppsspp), there with the folder deleted; `pacman -Dk` was clean after. Moving it away was tried only on the PC, with a test package and an empty database.
 - `DETECT_HUNG_TASK`, the softlockup detector and `WQ_WATCHDOG` are only in config/gaming.config. CI and tools/build-kernel.sh both merge it. gts7xl_defconfig alone sets none of them.
 - rootfs/arch-setup.sh adds [gts7xl] with `SigLevel = Optional TrustAll` and sets no IgnorePkg. The kernel is locked only after tools/install-kernel.sh ran.
 - gts7xl-firstboot looks for a logical partition by its plain name or with `_a`. Fine here. Do not reuse it on a device that can run from slot B.
@@ -237,6 +237,22 @@ Numbers: 0093 is now 0090.
 - Suspend: old kernel showed `geni_i2c ... -13` floods on i2c-5 (touch) and i2c-9 (pogo) and pogo `header read failed: -6` after cover close; new kernel clean on rtcwake, cover close still to test. Debug WARN_ONCE in geni_i2c_xfer in the test build (src/linux-clean, not committed).
 
 List: GNOME cover sleep, keyboard/touchpad after sleep, brightness, mics, magnetometer, DP over USB-C, fast charging (25 W PPS), Galaxy Companion profile + KDE frontend, fingerprint (stock TA and libs), GNSS on AOSP vendor.
+
+## 2026-11-15: findings that stood only in TODO.md
+
+Copied from the done items of TODO.md, last updated on this date. Most are older.
+
+- Amps: four, on i2c11 at 0x40-0x43, 1.0 uH, 4100 mA, TDM slots FL0 FR1 RL2 RR3, positions confirmed by ear. Stock gain is Analog 17, Digital 817. Their firmware and tuning are in `/lib/firmware/cirrus`, the factory calibration comes from `sec_efs:/cirrus`.
+- The amps fail to wake from hibernate with this firmware (`-ENOMSG`, then `-110`). That is why runtime PM and PulseAudio's idle suspend were turned off (rootfs/arch-setup.sh comments out module-suspend-on-idle).
+- `alsa-restore` wrote saved values over the amp DSP controls at boot, which sounded bitcrushed. That is why rootfs/arch-setup.sh masks it. This, not the limiter, was the earlier bad sound.
+- `linux-firmware-cirrus` overwrote the Samsung amp firmware: restored, and excluded with `NoExtract`.
+- Limiter in front of the speakers: ZaMaximX2 at -6 dB first. It is not packaged for Arch ARM, so `swh-plugins` there, minimal distortion at full volume at -15 dB by ear. gts7xl-sound uses the swh limiter at -6 dB today.
+- An S24 sink together with the equalizer sink made audio barely audible: S16 kept, equalizer sink removed.
+- Cameras: front `s5k4ha`, ultrawide `s5k5e9`, both through `s5k-tab`. The low resolution sensor modes stop the zoomed preview. `gts7xl-webcam` gives the front camera as `/dev/video42` and runs only while something reads it.
+- Closing the keyboard cover does not change `gpio157` or `gpio110`. (TODO.md said the same of the MCU's hall message. That is out of date: the driver reads the closing from it since 0062, see docs/keyboard-cover.md.)
+- The fuel gauge's battery temperature of 27.1 C is fake. `batt_thm` is the real value.
+- kmod ignores a hand-made `modules.dep`: run `depmod` after copying modules.
+- Wi-Fi uses the tablet's real address from `efs`, so the IP stays the same.
 
 ## 2026-11-08: cover sleep and wake
 - The Book Cover Keyboard sends POGO_ID_HALL packets: 3 = closed over the screen, 2 = open (folded behind also reads 2), 1 appears briefly while closing. The pogo driver reports SW_LID from them (patch 0062).
