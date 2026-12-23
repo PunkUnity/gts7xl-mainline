@@ -1,0 +1,5 @@
+# microSD card: at most 64 MB unwritten data, so copies and ejecting do not stall for long.
+# Works for ext4, exFAT and F2FS cards. Btrfs has its own writeback device and ignores it.
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="mmcblk[0-9]*", ATTR{bdi/strict_limit}="1", ATTR{bdi/max_bytes}="67108864"
+# USB sticks and disks
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ENV{ID_BUS}=="usb", ATTR{bdi/strict_limit}="1", ATTR{bdi/max_bytes}="16777216"
