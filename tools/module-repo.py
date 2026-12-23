@@ -115,7 +115,7 @@ def build_kernel(root, out, boot_img, hook):
     with open(boot_img, "rb") as f:
         files.append((f"usr/lib/gts7xl/boot/boot-{kernel}.img", f.read(), 0o644))
     with open(hook) as f:
-        install = f.read().replace("@KERNEL@", kernel)
+        install = f.read().replace("@KERNEL@", kernel).replace("@IMAGE@", hashlib.sha256(files[-1][1]).hexdigest())
     return make_pkg(out, "linux-gts7xl", version_of(kernel),
                     "Linux for the Galaxy Tab S7+ (SM-T970): kernel, modules and boot image", files, install)
 

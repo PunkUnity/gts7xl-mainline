@@ -39,6 +39,10 @@ write_boot() {
 		return 1
 	fi
 	want=$(sha256sum < "$IMG") || return 1
+	if [ "$want" != "@IMAGE@  -" ]; then
+		echo ">>> linux-gts7xl: ERROR: $IMG is not complete, leaving the boot partition alone"
+		return 1
+	fi
 	if [ "$(head -c "$isize" "$PART" | sha256sum)" = "$want" ]; then
 		echo ">>> linux-gts7xl: boot partition already holds this kernel"
 		return 0
@@ -57,11 +61,13 @@ write_boot() {
 			return 1
 		fi
 	fi
+	# The new modules must be on the disk before the kernel that needs them
+	sync -f /usr/lib/modules || return 1
 	: > "$UNTRIED"
 	# A closed terminal or Ctrl+C must not stop the write halfway
 	trap '' HUP INT TERM
-	if ! dd if=/dev/zero of="$PART" bs=1M iflag=count_bytes count="$psize" conv=fsync status=none ||
-		! dd if="$IMG" of="$PART" bs=1M conv=notrunc,fsync status=none ||
+	if ! dd if="$IMG" of="$PART" bs=1M conv=notrunc,fsync status=none ||
+		! dd if=/dev/zero of="$PART" bs=1M iflag=count_bytes oflag=seek_bytes seek="$isize" count=$((psize - isize)) conv=notrunc,fsync status=none ||
 		! blockdev --flushbufs "$PART" || # read it back from the storage, not from memory
 		[ "$(head -c "$isize" "$PART" | sha256sum)" != "$want" ]; then
 		echo ">>> linux-gts7xl: ERROR: boot update failed, restoring the previous boot image"
@@ -95,7 +101,8 @@ pre_upgrade() {
 	# Already there: an update that was cut off left it, and it is complete
 	[ -d "$keep" ] && return 0
 	rm -rf "$keep.new"
-	cp -a "/usr/lib/modules/$running" "$keep.new" && mv "$keep.new" "$keep" && return 0
+	cp -a "/usr/lib/modules/$running" "$keep.new" && sync -f "$keep.new" &&
+		mv "$keep.new" "$keep" && sync -f /usr/lib/modules && return 0
 	rm -rf "$keep.new"
 	echo ">>> linux-gts7xl: ERROR: could not keep the modules of the running kernel"
 	return 1
