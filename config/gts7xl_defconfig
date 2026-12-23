@@ -1873,6 +1873,10 @@ CONFIG_SSC_MOTION_BRIDGE=m
 CONFIG_RUST=y
 CONFIG_ANDROID_BINDER_IPC_RUST=y
 CONFIG_ANDROID_BINDER_DEVICES=""
+# Android 17's memory cleanup (ART) is compiled for userfaultfd. DroidLoom sorts apps onto the
+# big and small cores with a cpuset of the old kind, which nothing else here mounts
+CONFIG_USERFAULTFD=y
+CONFIG_CPUSETS_V1=y
 CONFIG_PSI=y
 CONFIG_NF_CONNTRACK=m
 CONFIG_NF_NAT=m
