@@ -21,7 +21,9 @@ Do these after every new kernel or device tree. Back up your data first: the wri
 
        sudo bash ~/gts7xl-kernel/install-kernel.sh after 
 
-   You should see `oops 0`, three running DSPs, 12 sensors, 4 amps and no failed service. If not: `install-kernel.sh back` puts the previous boot image back.
+   You should see `oops 0`, three running DSPs, 12 sensors, 4 amps and no failed service. If not, this puts the previous boot image back. It writes to the `boot` partition. Restart afterwards:
+
+       sudo bash ~/gts7xl-kernel/install-kernel.sh back 
 
 2. Write 8 GB. This needs 8 GB of free space and `tools/ufs-watch.sh` from this repository in your home folder. Best over SSH, so that the log leaves the tablet:
 
