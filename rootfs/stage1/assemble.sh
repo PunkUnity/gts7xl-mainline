@@ -8,6 +8,7 @@ BUILD=$(realpath "$1"); ROOT=$(realpath "$2"); STRIP=${3:-strip}; CC=${CC:-gcc}
 HERE=$(dirname "$(realpath "$0")")
 ALPINE=https://dl-cdn.alpinelinux.org/alpine/v3.22
 FW=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/ath11k/QCA6390/hw2.0
+FW2=https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/ath11k/QCA6390/hw2.0
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 
 rm -rf "$ROOT/s1" "$ROOT/mods" "$ROOT/lib/firmware/ath11k"
@@ -59,9 +60,10 @@ install -m755 "$HERE/rescue.sh" "$ROOT/s1/rescue.sh"
 "$CC" -static -Os -o "$ROOT/s1/s1ui" "$HERE/s1ui.c"
 "$STRIP" "$ROOT/s1/s1ui"
 
-# Wi-Fi firmware
+# Wi-Fi firmware. git.kernel.org refuses some networks, GitLab has the same repository
 for f in amss.bin board-2.bin m3.bin; do
-	curl -fsSL -o "$ROOT/lib/firmware/ath11k/QCA6390/hw2.0/$f" "$FW/$f"
+	curl -fsSL -o "$ROOT/lib/firmware/ath11k/QCA6390/hw2.0/$f" "$FW/$f" ||
+		curl -fsSL --retry 5 -o "$ROOT/lib/firmware/ath11k/QCA6390/hw2.0/$f" "$FW2/$f"
 done
 
 # Display (with its DP chain) and Wi-Fi modules, dependencies first
