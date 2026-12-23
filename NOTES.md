@@ -15,7 +15,7 @@ Short dated findings, newest first. Status lives in README.md.
 ## 2026-12-22: Bluetooth LE controllers need UHID
 
 - An 8BitDo Ultimate 2C pairs and connects over Bluetooth, but RetroArch and PPSSPP do not see it. CONFIG_UHID was never set. BlueZ 5.88 hands LE input devices to the kernel only through /dev/uhid (hog_accept fails without it); classic ones fall back to hidp. The S Pen is not an input-hog device, so it was not affected.
-- tools/add-uhid.sh builds uhid.ko on the PC with the running kernel's own /proc/config.gz and loads it: no new boot image. In QEMU, with a small kernel of this tree: the module is byte-identical to one from a full build with UHID on, and a pretend LE pad (2dc8:301b) shows up as a gamepad with the button numbers of RetroArch's map. On the tablet: not run yet.
+- tools/add-uhid.sh builds uhid.ko on the PC with the running kernel's own /proc/config.gz and loads it: no new boot image. In QEMU, with a small kernel of this tree: the module is byte-identical to one from a full build with UHID on, and a pretend LE pad (2dc8:301b) shows up as a gamepad with the button numbers of RetroArch's map. On the tablet (2026-12-23): the module loads, the controller appears as 2dc8:301b with its map and sends events, without pairing again.
 - gts7xl_defconfig: UHID, HIDRAW, battery level, joydev, xpad and the PlayStation, Nintendo, Xbox, Steam and Logitech drivers, as in Arch Linux ARM's own kernel, plus RFCOMM and BNEP (open in TODO.md). HIDRAW is built in, so these come with the next kernel.
 - RetroArch: touch in the menus is off by default on Linux (`menu_pointer_enable`) and Arch has no package with its controller maps. tools/retroarch-setup.sh sets both up.
 

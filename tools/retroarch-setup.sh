@@ -18,6 +18,7 @@ command -v retroarch > /dev/null || stop "RetroArch is not installed"
 say "1/4 Close RetroArch"
 pkill -x -u "$(id -u)" retroarch 2> /dev/null
 for _ in $(seq 20); do pgrep -x -u "$(id -u)" retroarch > /dev/null || break; sleep 0.5; done
+pkill -KILL -x -u "$(id -u)" retroarch 2> /dev/null && sleep 1 # it can ignore the first request
 pgrep -x -u "$(id -u)" retroarch > /dev/null && stop "RetroArch is still open. Close it, then run this again"
 echo ok
 
@@ -90,6 +91,13 @@ MAP=$(grep -lE "^input_product_id *= *\"?$P\"?\s*$" "$AUTO"/udev/*.cfg | tr '\n'
 echo "its button map: ${MAP##*/}"
 # Also for RetroArch: until a pad has sent something, its right stick counts as a trigger there
 echo "Press the A button on the controller now."
-timeout "$WAIT" head -c 24 "$PAD" > /dev/null || { printf 'no button press arrived\n\nTOUCH-DONE, CONTROLLER-SILENT\n'; exit 0; }
+# EV_KEY (1), a button code, pressed (1): a stick that trembles is not a press
+timeout "$WAIT" python3 -c '
+import struct, sys
+with open(sys.argv[1], "rb", buffering=0) as f:
+    while True:
+        kind, code, value = struct.unpack("HHi", f.read(24)[16:])
+        if kind == 1 and value == 1 and 0x130 <= code < 0x140: break
+' "$PAD" || { printf 'no button press arrived\n\nTOUCH-DONE, CONTROLLER-SILENT\n'; exit 0; }
 echo "ok: the press arrives"
 printf '\nALL-DONE. Open RetroArch now.\n'
