@@ -180,11 +180,13 @@ Result, 2026-11-08: cooling works at the 90 C trip (step 3). Ten minutes of CPU 
 
 `blkt_thm` (PM8150L GPIO4) is not a 100k NTC on the 100k pull-up like the other two. Samsung's `sec-battery` node has a voltage table for each. At 25 C the battery thermistor gives 920 mV and the charger one 929 mV; mainline's 100k table reads both right within 1 C. `blkt_thm` gives 439 mV, which the same table reads as 52 C.
 
+The other two points, in the order battery, charger, `blkt_thm`: at 40 C 614, 621 and 297 mV, read as 40.9, 40.5 and 64.3 C. At 0 C 1441, 1446 and 683 mV, read as 1.2, 0.9 and 37.3 C. The channels are 0x4d, 0x4f and 0x55 (`io-channels` in `kona-sec-gts7xlwifi-eur-overlay-r06.dts`).
+
 `blkt-thermal` (0067) turns the value back through Samsung's table. The raw IIO channel `blkt_thm` still shows the wrong value; nothing here uses it.
 
 ### Why the CPU trips are unchanged
 
-Mainline already slows the CPU at 90 C and 95 C and the GPU at 85 C, and shuts down at 110 C. Samsung caps the big cores at 75 C. Battery and skin limits stay in `gts7xl-charge-control` and `gts7xl-power`.
+Mainline already slows the CPU at 90 C and 95 C and the GPU at 85 C, and shuts down at 110 C. Samsung caps the big cores at 75 C, steps the GPU down at 95 C and isolates cores at 110 C. Qualcomm's own junction limits are 115 and 125 C. Battery (38/50 C), charger (60/80 C) and skin (39/41/46 C) limits stay in `gts7xl-charge-control` and `gts7xl-power`.
 
 ## Panel handoff
 
