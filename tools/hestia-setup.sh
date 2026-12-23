@@ -13,9 +13,33 @@ stop() { printf '\nSTOPPED: %s\n' "$*"; exit 1; }
 
 say "1/3 Download Hestia"
 mkdir -p "$HOME/.local/opt" "$APPS" || exit 1
+rm -rf "$HOME"/.local/opt/hestia.?????? # left by a run that was closed
 T=$(mktemp -d "$HOME/.local/opt/hestia.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
-curl -fL --retry 3 --connect-timeout 20 -sS -o "$T/h.tar.gz" "$URL" || stop "the download failed. Is the Wi-Fi on?"
+# A download that was cut off goes on where it stopped, if it is still the same nightly
+tag=; size=
+for _ in 1 2 3 4 5; do
+	H=$(curl -fsSIL --connect-timeout 20 --max-time 40 "$URL" | tr -d '\r')
+	tag=$(sed -n 's/^etag: *//Ip' <<< "$H" | tail -n1 | tr -cd 'A-Za-z0-9')
+	size=$(sed -n 's/^content-length: *//Ip' <<< "$H" | tail -n1)
+	[ -n "$tag" ] && [ "${size:-0}" -gt 1000000 ] && break
+	tag=; sleep 3
+done
+[ -n "$tag" ] || stop "GitHub does not answer. Is the Wi-Fi on?"
+PART=$HOME/.local/opt/hestia-$tag.part
+for f in "$HOME"/.local/opt/hestia-*.part; do [ "$f" = "$PART" ] || rm -f "$f"; done
+have() { stat -c %s "$PART" 2> /dev/null || echo 0; }
+echo "$((size / 1000000)) MB, $(($(have) / 1000000)) MB are already here"
+fails=0
+while [ "$(have)" -lt "$size" ]; do
+	was=$(have)
+	# less than 2 kB a second for 30 seconds is a stalled connection: connect again
+	curl -fL --connect-timeout 20 --speed-limit 2000 --speed-time 30 -# -C - -o "$PART" "$URL" && continue
+	if [ "$(have)" -gt "$was" ]; then fails=0; else fails=$((fails + 1)); fi
+	[ "$fails" -lt 5 ] || stop "the download does not move. Run this again later, it goes on at $(($(have) / 1000000)) MB"
+	echo "the connection stalled at $(($(have) / 1000000)) MB, going on"; sleep 2
+done
+mv "$PART" "$T/h.tar.gz" || exit 1
 tar -xzf "$T/h.tar.gz" -C "$T" && [ -x "$T/hestia-rs/hestia-app" ] || stop "the download is damaged, run this again"
 echo "ok: $(du -h "$T/h.tar.gz" | cut -f1)"
 

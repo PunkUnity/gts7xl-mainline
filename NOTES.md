@@ -2,6 +2,12 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-23: no sound in Plasma Mobile, and a hang in its sound settings
+
+- Two ways to lose the speakers, both seen in one tablet's journal. audio-up loaded the sinks into the first PulseAudio it found; with a login screen that is the greeter's, which ended at login. And PulseAudio crashed (SIGSEGV, after 2.5 h and 852 MB peak, cause unknown) and came back without them. Only "Dummy Output" was left. gts7xl-sound (user service, bound to pulseaudio.service) replaces that part; tools/sound-fix.sh installs it on a running tablet. Not confirmed by ear yet.
+- The hang: at 16:37:35 the output list changed from the dummy sink to `combined` (KDE's "simultaneous output", module-combine-sink with no real output behind it), at 16:37:51 kwin logged "The main thread was hanging temporarily!", the last line is from 16:38:01. No kernel error, and plasmashell still reacted at 16:37:58, so the desktop hung, not the kernel. That the combined sink is the cause is a guess from the order of events; to test: switch it on again with the speakers present and an SSH shell open.
+- `cs35l41 11-0040/0043: Failed to set mailbox cmd 1 (status 0)` when the first stream closed: two of four amps did not take PAUSE. Open: do they play again after a reopen (log out and in)?
+
 ## 2026-12-23: move to Linux v7.4
 
 - `config/linux.version` names the release, its commit and our build number; build.yml and tools/build-kernel.sh read it. 0081 is upstream (9fb0037607f8, 4fed2dfd842a), so is 0106 (c5e78d1c30a5). The other 104 patches apply unchanged; numbers keep their gaps.
