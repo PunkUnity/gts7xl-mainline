@@ -275,7 +275,7 @@ DroidLoom plays into PipeWire. The speakers belong to PulseAudio, and only its o
 Get it. On the tablet:
 
 ```
-curl -fLO https://raw.githubusercontent.com/PunkUnity/gts7xl-mainline/c1cdb45616255e841ac817cf1f6de8680fe48027/tools/droidloom-sound.sh 
+curl -fLO https://raw.githubusercontent.com/PunkUnity/gts7xl-mainline/47923c2944a7179bea295bc3e9e05b7cd289a88a/tools/droidloom-sound.sh 
 ```
 
 If it says 404, that version of the project is not published yet.

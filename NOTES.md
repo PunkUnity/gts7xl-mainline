@@ -32,7 +32,7 @@ Nothing of 7.4.0-gts7xl-2 has run on the tablet. It was built, and installed and
 
 ## 2026-12-23: corrections to these notes
 
-Read against this repository at ec80155. Nothing new was run on the tablet. The corrections are now where they belong: patch numbers in the entries below, README.md and docs/, old lines in docs/display.md, docs/sensors.md, docs/suspend-drain.md and TODO.md. The test for ramoops is in docs/testing.md. Left over:
+Read against this repository at 793486c. Nothing new was run on the tablet. The corrections are now where they belong: patch numbers in the entries below, README.md and docs/, old lines in docs/display.md, docs/sensors.md, docs/suspend-drain.md and TODO.md. The test for ramoops is in docs/testing.md. Left over:
 
 - The working instructions in the repository root still describe v7.3, its module folder and the old build path. Right: v7.4, `config/linux.version` and tools/build-kernel.sh.
 

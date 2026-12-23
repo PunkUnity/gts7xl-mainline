@@ -670,7 +670,7 @@ mkdir -p ~/gts7xl-tools
 On the tablet:
 
 ```
-curl -fL -o ~/gts7xl-tools.tar.gz https://github.com/PunkUnity/gts7xl-mainline/archive/394ec65.tar.gz 
+curl -fL -o ~/gts7xl-tools.tar.gz https://github.com/PunkUnity/gts7xl-mainline/archive/4182e47.tar.gz 
 ```
 
 On the tablet:
@@ -689,7 +689,7 @@ ls ~/gts7xl-tools/tools
 
 You should see: a list with gaming-setup.sh, retroarch-setup.sh and others.
 
-394ec65 is the version this guide was checked with. The project's main branch did not have these tools yet on the date above.
+4182e47 is the version this guide was checked with. The project's main branch did not have these tools yet on the date above.
 
 ### 7.6 Speaker and sensor firmware
 
@@ -890,7 +890,7 @@ mkdir -p ~/gts7xl
 On the PC:
 
 ```
-curl -fL -o ~/gts7xl.tar.gz https://github.com/PunkUnity/gts7xl-mainline/archive/394ec65.tar.gz 
+curl -fL -o ~/gts7xl.tar.gz https://github.com/PunkUnity/gts7xl-mainline/archive/4182e47.tar.gz 
 ```
 
 On the PC:
@@ -1006,7 +1006,7 @@ What it adds to 7.4.0-gts7xl-1:
 - Fixes for sound, cameras, the video decoder and the display, for faults that are rare or that we never saw.
 - Drivers for more controllers, wheels, keyboards, headsets and disc drives.
 
-The download of 9.1 builds 7.4.0-gts7xl-1. This kernel needs a newer version of the project, c1cdb45, in a folder of its own.
+The download of 9.1 builds 7.4.0-gts7xl-1. This kernel needs a newer version of the project, 47923c2, in a folder of its own.
 
 On the PC:
 
@@ -1017,7 +1017,7 @@ mkdir -p ~/gts7xl-2
 On the PC:
 
 ```
-curl -fL -o ~/gts7xl-2.tar.gz https://github.com/PunkUnity/gts7xl-mainline/archive/c1cdb45.tar.gz 
+curl -fL -o ~/gts7xl-2.tar.gz https://github.com/PunkUnity/gts7xl-mainline/archive/47923c2.tar.gz 
 ```
 
 If it says 404, that version is not published yet. Stop here.
@@ -1627,7 +1627,7 @@ With 7.4.0-gts7xl-2 (9.6), a report shows how far it got. Not tested on the tabl
 On the tablet:
 
 ```
-curl -fL -o ~/screen-report.sh https://raw.githubusercontent.com/PunkUnity/gts7xl-mainline/c1cdb45616255e841ac817cf1f6de8680fe48027/tools/screen-report.sh 
+curl -fL -o ~/screen-report.sh https://raw.githubusercontent.com/PunkUnity/gts7xl-mainline/47923c2944a7179bea295bc3e9e05b7cd289a88a/tools/screen-report.sh 
 ```
 
 If it says 404, that version of the project is not published yet.
