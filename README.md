@@ -20,7 +20,7 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 | RAM | ✅ | Reserved memory follows the stock map |
 | Storage: UFS | ✅ | Booting and running from `userdata` |
 | microSD slot | ✅ | UHS-I SDR104 (sdhc_2, card detect on gpio77) |
-| Suspend | 🟡 | s2idle: power key, timer and cover wake work; touchscreen off while the cover is closed. The apps side now releases every RPMh vote (0075-0078) `gts7xl-sleep` takes Wi-Fi's PCIe down and pauses the sensor streams, `gts7xl-audio-sleep` (user service, logind delay lock) pauses audio. Drain about 210 -> 120 mA (fuel gauge, 5 min). AOSS/DDR sleep not reached yet, see `docs/suspend-drain.md` |
+| Suspend | 🟡 | s2idle: power key, timer and cover wake work; touchscreen off while the cover is closed. The apps side now releases every RPMh vote (0074-0076) `gts7xl-sleep` takes Wi-Fi's PCIe down and pauses the sensor streams, `gts7xl-audio-sleep` (user service, logind delay lock) pauses audio. Drain about 210 -> 120 mA (fuel gauge, 5 min); 164 mA over 10 min on 7.4-rc5. AOSS/DDR sleep not reached yet, see `docs/suspend-drain.md` |
 | Thermal sensors and throttling | ✅ | 24 SoC zones plus `batt-thermal`, `chg-thermal`, `blkt-thermal` (blkt through Samsung's table), `skin-msm-thermal` (next to the SoC, not the skin); the fuel gauge reports batt_thm (was a fixed 25 C), so the skin limiter works. CPU cooling engages at the 90 C trip (`gts7xl-thermal-check --emulate`); 10 min of all-core + GPU load levels off at 85.6 C, under the trip: the SoC's hardware limiter (LMh) holds the cores at about 85 C. The skin limiter stays on batt_thm, the only sensor at the back; blkt follows the charger |
 | Real-time clock | ✅ | PMIC RTC is read-only, so `gts7xl-rtc-offset` keeps an offset on top of it like Android: saved after each NTP sync, applied 4.5 s into boot, before Wi-Fi |
 | Hardware buttons: power, volume | ✅ | Emergency reboot combo works |
@@ -34,7 +34,7 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 | Backlight, brightness | ✅ | 0% kept readable (`min_brightness`), automatic brightness from the light sensor |
 | Touchscreen | ✅ | Multitouch |
 | S Pen digitizer | ✅ | Position, pressure, hover, tilt (±63, about degrees; Linux sign convention) and side button confirmed; range fitted with `gts7xl-pen-calibrate` (3x3 targets, writes a udev hwdb entry); a few px of non-linear error at the bottom edge |
-| S Pen Bluetooth remote | ✅ | Built-in pen: charges on the rear (dock detection + charge commands, 0099), pairs by itself while docked (digitizer reset, pen-initiated pairing, as the Tab S9 Ultra mainline port does), button, air gestures and pointer mode through [Galaxy Companion](https://github.com/agcarbajo/galaxy-companion) (GNOME and KDE apps) |
+| S Pen Bluetooth remote | ✅ | Built-in pen: charges on the rear (dock detection + charge commands, 0096), pairs by itself while docked (digitizer reset, pen-initiated pairing, as the Tab S9 Ultra mainline port does), button, air gestures and pointer mode through [Galaxy Companion](https://github.com/agcarbajo/galaxy-companion) (GNOME and KDE apps) |
 | Fingerprint reader (under display) | ❌ | Goodix GW9558, SPI owned by TrustZone. Stock HAL runs in a bionic chroot, kernel power/reset/clock driver works, the TA loads over QTEE; the legacy QSEECOM load it needs for its 2 MB commands is refused (-47). See [docs/fingerprint.md](docs/fingerprint.md) and NOTES.md |
 | Pogo keyboard | ✅ | Recovers by itself after trackpad use; tablet mode switch on detach, see [docs/keyboard-cover.md](docs/keyboard-cover.md) |
 | Pogo trackpad | ✅ | Works without stalls as of 2026-11-07 (first seen after the PMIC interrupt pin fix, 0051; cause not confirmed) |
@@ -54,7 +54,7 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 | Hardware | State | Notes |
 |---|---|---|
 | 4 speakers, CS35L41 amps | ✅ | 4.0, protection firmware and factory calibration loaded; stock gain, software limiter in front |
-| Microphones | ✅ | Both mics as the stereo Pulse source `mic`: left main (DMIC1), right sub (DMIC3), VA macro (0098) |
+| Microphones | ✅ | Both mics as the stereo Pulse source `mic`: left main (DMIC1), right sub (DMIC3), VA macro (0095) |
 | USB-C headphones | ✅ | Digital USB-C adapters and headsets (USB Audio class) play; PulseAudio switches to them on plug-in (tested with a CX31993 DAC, 2026-11-08). Passive analog adapters untested |
 
 ### Connectivity
@@ -62,7 +62,7 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 | Hardware | State | Notes |
 |---|---|---|
 | Wi-Fi: QCA6390 | ✅ | |
-| Bluetooth: QCA6390 | ✅ | Audio to a speaker works; RFCOMM profiles not built yet |
+| Bluetooth: QCA6390 | ✅ | Audio to a speaker works, LE controllers too (UHID); RFCOMM (headset microphone) is built but not tested |
 | GPS | ✅ | BCM47531 through Broadcom's gpsd in a small Android root built from the tablet's own partitions (`gts7xl-gnss-extract`). `gts7xl-gnss` serves NMEA to GeoClue and powers the chip only while something reads it. First fix in 39 s by a window. Waits for an agent in KDE: the GeoClue demo agent autostarts |
 | Power profiles | ✅ | KDE/GNOME switch through tuned-ppd. `gts7xl-power`: Power Save caps clocks; all profiles step big/prime cores and GPU down when the back (battery thermistor) passes 39/41/46 C; Performance throttles last. Kernel SoC limits unchanged |
 | Charging thermal throttling | ✅ | `gts7xl-charge-control`: ramps down from 38 C battery / 60 C charger, stops at 50 / 80 C (Samsung's limits) |
@@ -77,7 +77,7 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 |---|---|---|
 | Battery, fuel gauge: MAX77705 | ✅ | |
 | Charging: MAX77705 | ✅ | 900mA without USB-PD |
-| Fast charging | ✅ | Direct charging (PCA9468 2:1 fed by USB PD PPS), kernel driver `pca9468_charger` (0096, 0097, 0101): starts by itself on a PPS charger below 4.20 V, ~4 A / ~17 W into the battery (UGREEN 100 W, 66 → 74 % in 10 min), holds 4.30 V by lowering the PPS voltage, then hands over to the MAX77705 at the top-off current. Without PPS: 9 V USB-PD; `gts7xl-charge-control` keeps the thermal limits |
+| Fast charging | ✅ | Direct charging (PCA9468 2:1 fed by USB PD PPS), kernel driver `pca9468_charger` (0093, 0094, 0101): starts by itself on a PPS charger below 4.20 V, ~4 A / ~17 W into the battery (UGREEN 100 W, 66 → 74 % in 10 min), holds 4.30 V by lowering the PPS voltage, then hands over to the MAX77705 at the top-off current. Without PPS: 9 V USB-PD; `gts7xl-charge-control` keeps the thermal limits |
 
 ### Sensors
 
@@ -97,6 +97,14 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 | Rear: 5 MP ultrawide | ✅ | Same path, 1288x966 PNG photos |
 | Front: 8 MP | ✅ | Same path, 1632x1224 PNG photos, mirrored like a selfie camera; long exposures blur in dim light |
 | Flash LED | ✅ | `Flashlight` app, up to 100mA |
+
+## Documentation
+
+- [docs/README.md](docs/README.md): list of all pages, start here
+- [NOTES.md](NOTES.md): dated findings, newest first
+- [TODO.md](TODO.md): open work, most important first
+- [HELP.md](HELP.md): problems we are stuck on and can't work out ourselves. Ideas and PRs welcome
+- [docs/testing.md](docs/testing.md): tests, among them what to check after a new kernel
 
 ## Installing
 
@@ -137,16 +145,16 @@ Press Power + Vol Up + Vol Down together, release all: reboots to recovery.
 - `config/gaming.config`: settings for games and controllers on top of it, not tied to this tablet
 - `.github/workflows/build.yml`: manual build of everything, published as a prerelease
 - `rootfs/`: Arch setup, tablet support files, the installer (`stage1`, `stage2`) and packaging
-- `docs/display.md`: what the native display needs, brightness
-- `docs/sensors.md`: sensor DSP stack, power rails, rotation and light, troubleshooting
-- `docs/keyboard-cover.md`: keyboard, trackpad stalls, tablet mode
-- `docs/usbc-dp-research.md`: USB-C host and DisplayPort plan, MAX77705 CCIC protocol, safety rules, test results
-- `docs/fingerprint.md`: what the Android fingerprint stack does (Goodix GW9558 behind TrustZone) and what a Linux port needs
+- `docs/`: one page per part of the hardware, listed in [docs/README.md](docs/README.md)
 - `initramfs/init`: first code to run, picks the system or the installer
 - `kmod/`: panel register tool used for display research
-- `sensord/`: sensor DSP file service and client; accelerometer and light into iio-sensor-proxy
+- `sensord/`: sensor DSP file service and client; accelerometer, light, gyroscope, magnetometer and compass
+- `gnss/`: GPS service around Broadcom's daemon
+- `fingerprint/`: work in progress on the fingerprint reader
+- `twrp-linux/`: TWRP that opens the Linux install (btrfs, LUKS), read-only
+- `android/`: AOSP 17 on the same kernel
 - `modules-repo/`: list of optional module packages
-- `tools/`: serial shell helper, USB deploy, test programs
+- `tools/`: build and install the kernel (`build-kernel.sh`), recorders for freezes and stutter, set-up scripts, USB deploy, test programs
 - `uefi/`: earlier Mu-Silicium attempt, not used; copy over a Mu-Silicium checkout. It needs blobs and a dump of your own device tree, which aren't published because they contain device identifiers
 
 ## Findings
@@ -160,10 +168,6 @@ Press Power + Vol Up + Vol Down together, release all: reboots to recovery.
 ## Keyboard notes
 
 The trackpad used to drop its connection line (gpio43) about once a second; it has worked without stalls since 2026-11-07, after the PMIC interrupt pin fix (0051). This project never writes firmware to the keyboard.
-
-## Help wanted
-
-Problems we are stuck on and can't work out ourselves: [HELP.md](HELP.md). Ideas and PRs welcome.
 
 ## Credits
 
