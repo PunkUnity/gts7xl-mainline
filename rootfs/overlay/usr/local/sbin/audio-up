@@ -32,4 +32,4 @@ amixer -q -c 0 cset name="VA_DEC1 Volume" 108
 amixer -q -c 0 cset name="MultiMedia2 Mixer VA_CODEC_DMA_TX_0" 1
 
 # From here on gts7xl-sound, in the user's session, may open the card
-: > /run/gts7xl-audio-ready
+if [ -e /proc/asound/card0 ]; then : > /run/gts7xl-audio-ready; else echo "no sound card"; fi
