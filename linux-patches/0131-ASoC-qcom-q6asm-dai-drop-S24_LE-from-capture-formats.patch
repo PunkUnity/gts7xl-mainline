@@ -15,9 +15,6 @@ PipeWire selects S24_LE over S16_LE and reads bits 23..0 of MSB-aligned
 words, turning microphone capture into full-scale wrapping noise. Drop
 SNDRV_PCM_FMTBIT_S24_LE from the capture hardware and DAI templates so
 capture negotiates S16_LE cleanly. Playback formats are unchanged.
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019BJLE5y8uADnfinn9dQjNR
 ---
  sound/soc/qcom/qdsp6/q6asm-dai.c | 6 ++----
  1 file changed, 2 insertions(+), 4 deletions(-)

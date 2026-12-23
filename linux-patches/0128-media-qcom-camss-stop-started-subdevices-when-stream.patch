@@ -24,8 +24,6 @@ Fixes: 0ac2586c410f ("media: camss: Add files which handle the video device node
 Cc: stable@vger.kernel.org
 Signed-off-by: Jizhou Tong <fqwqf@fqwqf.xyz>
 Signed-off-by: Bryan O'Donoghue <bod@kernel.org>
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019BJLE5y8uADnfinn9dQjNR
 ---
  .../media/platform/qcom/camss/camss-video.c   | 23 +++++++++++++++++--
  1 file changed, 21 insertions(+), 2 deletions(-)

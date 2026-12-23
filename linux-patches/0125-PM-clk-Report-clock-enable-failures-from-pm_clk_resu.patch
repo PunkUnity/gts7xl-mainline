@@ -32,8 +32,6 @@ Signed-off-by: Abel Vesa <abel.vesa@oss.qualcomm.com>
 Reviewed-by: Loic Poulain <loic.poulain@oss.qualcomm.com>
 Link: https://patch.msgid.link/20261102-pm-clk-resume-report-errors-v1-1-ba6e1dddd522@oss.qualcomm.com
 Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019BJLE5y8uADnfinn9dQjNR
 ---
  drivers/base/power/clock_ops.c | 56 ++++++++++++++++++++++++----------
  1 file changed, 40 insertions(+), 16 deletions(-)

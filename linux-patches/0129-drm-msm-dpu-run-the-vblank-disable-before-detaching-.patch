@@ -21,8 +21,6 @@ display off 50 ms after the lock frame froze the count for the rest of
 the boot. Flush the kms workqueue before detaching the encoder.
 
 Signed-off-by: Doctor Logix <doctor.logix@gmail.com>
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019BJLE5y8uADnfinn9dQjNR
 ---
  drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c | 8 ++++++++
  1 file changed, 8 insertions(+)

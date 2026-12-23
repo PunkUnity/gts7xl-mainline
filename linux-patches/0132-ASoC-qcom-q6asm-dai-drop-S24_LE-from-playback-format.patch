@@ -17,9 +17,6 @@ Drop SNDRV_PCM_FMTBIT_S24_LE from the playback hardware and DAI templates
 so playback negotiates S16_LE cleanly, matching the capture fix.
 
 [ gts7xl: commit message wrapped, no code change ]
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019BJLE5y8uADnfinn9dQjNR
 ---
  sound/soc/qcom/qdsp6/q6asm-dai.c | 6 ++----
  1 file changed, 2 insertions(+), 4 deletions(-)

@@ -30,8 +30,6 @@ ffmpeg h264_v4l2m2m 1080p bit-exact.
 iris_vpu_power_on() ]
 
 Assisted-by: Codex:gpt-6.1-terra
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019BJLE5y8uADnfinn9dQjNR
 ---
  drivers/media/platform/qcom/iris/iris_core.h       | 2 ++
  drivers/media/platform/qcom/iris/iris_hfi_common.c | 9 ++++++++-
