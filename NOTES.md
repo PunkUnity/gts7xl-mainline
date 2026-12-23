@@ -2,6 +2,13 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-23: Hestia streams, but stutters
+
+- First stream from the PC over the home network: paired, picture up, the controller is connected. Wukong's benchmark ran for two minutes with visible stutter.
+- Hestia's log: "decoder 317 ms behind: dropping 19 frames for a keyframe", 32 more lines like it, 57 keyframe requests, audio buffer dry 4 times. Frames were assembled within milliseconds, so the holdup is in decoding on the tablet, not in the network.
+- Not known yet: which decoder was in use (iris through v4l2h264dec, or software), picture size and rate, clocks under load. Hestia feeds one frame and waits for its picture (100 ms limit), so every slow or missing picture delays the next ones.
+- Next: tools/stream-report.sh on the tablet during a stream. The first stream's report is kept on the tablet: ~/.local/share/hestia-rs/reports/stream-20261223-050923.txt.
+
 ## 2026-12-23: no sound in Plasma Mobile, and a hang in its sound settings
 
 - Two ways to lose the speakers, both seen in one tablet's journal. audio-up loaded the sinks into the first PulseAudio it found; with a login screen that is the greeter's, which ended at login. And PulseAudio crashed and came back without them. Only "Dummy Output" was left. gts7xl-sound (user service, bound to pulseaudio.service) replaces that part; tools/sound-fix.sh installs it on a running tablet. Confirmed by ear on an SM-T970: speaker-test left and right, and the volume sounds.
