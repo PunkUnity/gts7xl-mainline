@@ -1,5 +1,5 @@
 From 5782d2299928440ac7999042ed6468fb89ac5909 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 00:11:02 +0000
 Subject: [PATCH] power: supply: pca9468: fix a NULL pointer dereference at
  shutdown
@@ -13,7 +13,7 @@ a restart.
 Set the client data in probe and use it directly. Unregister the power supply
 notifier first, so nothing queues the work again after it was cancelled.
 
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 ---
  drivers/power/supply/pca9468_charger.c | 6 +++---
  1 file changed, 3 insertions(+), 3 deletions(-)

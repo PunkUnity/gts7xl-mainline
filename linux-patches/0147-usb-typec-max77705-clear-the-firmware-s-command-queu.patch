@@ -1,5 +1,5 @@
 From 11937c27fd907166e43b6067397ca3f9ef52c6f1 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 19:06:25 +0000
 Subject: [PATCH] usb: typec: max77705: clear the firmware's command queue on
  detach
@@ -16,6 +16,8 @@ If the firmware does not answer it on three detaches in a row, the opcode
 is not used again, which leaves the behaviour as before. The module
 parameter clear_on_detach switches it off, to compare replugs with and
 without it.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 ---
  drivers/usb/typec/max77705_usbc.c | 41 +++++++++++++++++++++++++------
  1 file changed, 34 insertions(+), 7 deletions(-)

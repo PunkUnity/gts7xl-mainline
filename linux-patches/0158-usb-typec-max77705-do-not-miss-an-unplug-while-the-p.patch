@@ -1,5 +1,5 @@
 From 7fa77b956c79311bf52ace14dc029fdeeae6a71b Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 19:38:09 +0000
 Subject: [PATCH] usb: typec: max77705: do not miss an unplug while the port is
  busy
@@ -15,6 +15,8 @@ Read CC_STATUS0 in the handler and queue the detach with the event. The
 work then finishes with the old partner before it looks at the new state.
 Only the change to "nothing attached" counts, so that several interrupts of
 one unplug do not detach twice.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 ---
  drivers/usb/typec/max77705_usbc.c | 41 +++++++++++++++++++++++++------
  1 file changed, 34 insertions(+), 7 deletions(-)

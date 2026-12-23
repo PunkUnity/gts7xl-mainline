@@ -1,5 +1,5 @@
 From b90b7bb53ca4151d7ed34ce88d9665bb4dfaadd7 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 19:08:17 +0000
 Subject: [PATCH] usb: typec: max77705: DP: bounded retries, wait for a screen
  at a hub
@@ -26,6 +26,8 @@ tries again.
 
 A partner that was in DisplayPort mode before the entry was started over
 may refuse to enter it a second time; go on in that case.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 ---
  drivers/usb/typec/max77705_usbc.c | 141 ++++++++++++++++++++----------
  1 file changed, 95 insertions(+), 46 deletions(-)

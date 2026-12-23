@@ -1,5 +1,5 @@
 From 81cc41707f38c026062b447ff47e0ba25a3de07d Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 19:04:00 +0000
 Subject: [PATCH] drm/msm/dp: add a parameter for the maximum link rate
 
@@ -17,6 +17,8 @@ for that, but let it be tried at runtime: with
 the next plugged screen is trained with up to HBR3, and link training still
 falls back to the lower rates. 0, the default, keeps the limit as it is.
 The parameter can also be used to run a marginal cable at a lower rate.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 ---
  drivers/gpu/drm/msm/dp/dp_panel.c | 30 +++++++++++++++++++++++++++---
  1 file changed, 27 insertions(+), 3 deletions(-)

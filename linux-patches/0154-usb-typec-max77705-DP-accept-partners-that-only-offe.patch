@@ -1,5 +1,5 @@
 From 34f131604cf98e771adec68cdceda059e2cabb9a Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 19:09:06 +0000
 Subject: [PATCH] usb: typec: max77705: DP: accept partners that only offer pin
  E
@@ -12,6 +12,8 @@ vendor driver handle E exactly like C.
 Configure E if the partner offers neither C nor D. The request is that of
 the vendor driver (alternate.c), with its pin value 0x10. Nothing changes
 for partners that offer C or D.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 ---
  drivers/usb/typec/max77705_usbc.c | 26 ++++++++++++++++++--------
  1 file changed, 18 insertions(+), 8 deletions(-)

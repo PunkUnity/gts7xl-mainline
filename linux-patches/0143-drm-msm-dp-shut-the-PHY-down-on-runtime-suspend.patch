@@ -1,5 +1,5 @@
 From f59da42c38f1d31c2f982afdd625f945e6793e5c Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 19:03:49 +0000
 Subject: [PATCH] drm/msm/dp: shut the PHY down on runtime suspend
 
@@ -13,6 +13,8 @@ channel and link run on a PHY without a reset.
 The controller is only suspended with no sink plugged and no stream
 running, so shut the PHY down there, as it is done for eDP already. The
 call does nothing if the PHY is not initialized.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 ---
  drivers/gpu/drm/msm/dp/dp_display.c | 11 ++++++++---
  1 file changed, 8 insertions(+), 3 deletions(-)

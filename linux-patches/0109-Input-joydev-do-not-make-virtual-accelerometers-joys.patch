@@ -1,5 +1,5 @@
 From 9d3fba64ab82996443348dc61284d38508e9cfd1 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 00:11:03 +0000
 Subject: [PATCH] Input: joydev - do not make virtual accelerometers joysticks
 
@@ -11,7 +11,7 @@ joystick interface read the tilt of the tablet as the first controller.
 Skip virtual devices that are marked INPUT_PROP_ACCELEROMETER. Real
 controllers that have one keep their entries below.
 
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 ---
  drivers/input/joydev.c | 7 +++++++
  1 file changed, 7 insertions(+)

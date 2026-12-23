@@ -1,5 +1,5 @@
 From 73080fe8802249a5cc577bf503555d5533a3dc3a Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 19:08:57 +0000
 Subject: [PATCH] usb: typec: max77705: DP: send Configure again after a
  crossed Attention
@@ -12,6 +12,8 @@ the Configure was not sent.
 Read that reply, which was not looked at so far, and send Configure again
 in this case, as the vendor driver does. The tries are shared with those
 after a power negotiation, three per attach.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 ---
  drivers/usb/typec/max77705_usbc.c | 29 ++++++++++++++++++++++++-----
  1 file changed, 24 insertions(+), 5 deletions(-)

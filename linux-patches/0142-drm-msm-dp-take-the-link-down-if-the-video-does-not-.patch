@@ -1,5 +1,5 @@
 From b56f040dc554839cb64deb0741daaef77f2f34ba Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 19:37:10 +0000
 Subject: [PATCH] drm/msm/dp: take the link down if the video does not start
 
@@ -19,6 +19,8 @@ that true if the link clocks fail to start: power the PHY off again, and
 do not take down in msm_dp_ctrl_on_link() what is off already.
 
 Found by reading the code; not seen on hardware yet.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 ---
  drivers/gpu/drm/msm/dp/dp_ctrl.c    | 23 +++++++++++++++++++----
  drivers/gpu/drm/msm/dp/dp_ctrl.h    |  1 +

@@ -1,5 +1,5 @@
 From d3bb0b74cf178f6f31cad70cecfec70e8ffb9b41 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 19:08:20 +0000
 Subject: [PATCH] usb: typec: max77705: DP: keep the HPD of an early Attention
 
@@ -10,6 +10,8 @@ DP Status, which still says HPD low. The screen then stays dark until the
 partner sends another Attention, which it has no reason to do.
 
 Remember which of the two carried the latest status and read that one.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 ---
  drivers/usb/typec/max77705_usbc.c | 10 ++++++++--
  1 file changed, 8 insertions(+), 2 deletions(-)

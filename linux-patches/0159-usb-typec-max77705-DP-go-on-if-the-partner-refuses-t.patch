@@ -1,5 +1,5 @@
 From 18eff98a9af2aa3a70cb383f01f4c429dc4e7bcd Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 19:38:09 +0000
 Subject: [PATCH] usb: typec: max77705: DP: go on if the partner refuses to
  enter again
@@ -13,6 +13,8 @@ Send DP Configure then. It is the next step anyway, and a partner that is
 in the mode accepts it. If the partner refuses that as well, it was not in
 the mode: start over every 30 seconds, within the limit of tries per
 attach.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 ---
  drivers/usb/typec/max77705_usbc.c | 87 ++++++++++++++++++-------------
  1 file changed, 52 insertions(+), 35 deletions(-)

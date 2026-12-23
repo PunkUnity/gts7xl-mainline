@@ -1,5 +1,5 @@
 From 7a284078974bf9bcdf6bc17d2db7d2bf5da96f66 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 19:03:08 +0000
 Subject: [PATCH] drm/msm/dp: reset the AUX channel after every failed transfer
 
@@ -14,6 +14,8 @@ Reset it after every failed transfer. The vendor driver for this SoC does
 the same (dp_aux_transfer() in techpack/display/msm/dp/dp_aux.c). The
 transfer is only started with the link expected to be up, so an unplugged
 connector does not get here.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 ---
  drivers/gpu/drm/msm/dp/dp_aux.c | 9 ++++++---
  1 file changed, 6 insertions(+), 3 deletions(-)

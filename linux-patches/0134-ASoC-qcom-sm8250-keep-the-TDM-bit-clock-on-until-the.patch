@@ -1,5 +1,5 @@
 From e23b7f88827508dfc94c2ea8463e5c9c4ff757a4 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 18:41:07 +0000
 Subject: [PATCH] ASoC: qcom: sm8250: keep the TDM bit clock on until the amps
  are off
@@ -31,8 +31,7 @@ The two Perpetua commits do this for two amps on the Tertiary TDM port.
 This version is for the Primary TDM port and adds a lock, because the PCM
 and DAPM callbacks do not run under a common one.
 
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019BJLE5y8uADnfinn9dQjNR
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 ---
  sound/soc/qcom/sm8250.c | 89 +++++++++++++++++++++++++++++++++++++++--
  1 file changed, 86 insertions(+), 3 deletions(-)

@@ -1,5 +1,5 @@
 From 23f451d2e34c91a4c43d2fdbfd4c8ad14e21f455 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 19:09:33 +0000
 Subject: [PATCH] usb: typec: mux: ps5169: keep the PHY in USB3+DP mode for
  pins C and E
@@ -15,6 +15,8 @@ The board uses two DisplayPort lanes. The pin assignments C, D and E carry
 these two on the same pins, and the PHY drives them in USB3+DP mode. Ask
 the PHY for that mode with C and E as well. The redriver itself keeps its
 setting for four lanes.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 ---
  drivers/usb/typec/mux/ps5169.c | 12 +++++++++++-
  1 file changed, 11 insertions(+), 1 deletion(-)

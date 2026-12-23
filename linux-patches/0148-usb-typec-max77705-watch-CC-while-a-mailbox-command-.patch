@@ -1,5 +1,5 @@
 From db35eb42a31721f6586a0b05d23612ee20d5e93a Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 19:37:30 +0000
 Subject: [PATCH] usb: typec: max77705: watch CC while a mailbox command is
  pending
@@ -17,6 +17,8 @@ a new one by then.
 
 This matters more once VBUS is turned on before the first command of an
 attach, which the next change does.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 ---
  drivers/usb/typec/max77705_usbc.c | 95 +++++++++++++++++++++----------
  1 file changed, 64 insertions(+), 31 deletions(-)

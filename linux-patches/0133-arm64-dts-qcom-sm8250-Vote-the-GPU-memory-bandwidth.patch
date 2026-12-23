@@ -1,5 +1,5 @@
 From 84f75d73a845349caea834940deee43f8303cfb9 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 18:40:45 +0000
 Subject: [PATCH] arm64: dts: qcom: sm8250: Vote the GPU memory bandwidth
 
@@ -26,8 +26,7 @@ Vote the GPU memory bandwidth"); ROCKNIX ships the same path for SM8250
 handhelds. Not measured on the SM-T970 yet: memory may already run fast
 there, because the boot-time interconnect votes are likely never dropped.
 
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019BJLE5y8uADnfinn9dQjNR
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 ---
  arch/arm64/boot/dts/qcom/sm8250.dtsi | 11 +++++++++++
  1 file changed, 11 insertions(+)

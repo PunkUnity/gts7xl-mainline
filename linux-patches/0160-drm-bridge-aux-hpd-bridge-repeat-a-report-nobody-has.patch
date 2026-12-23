@@ -1,5 +1,5 @@
 From 7ec9b318365ec489d82c7157ebd5897fa8d6f1b8 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 19:38:27 +0000
 Subject: [PATCH] drm/bridge: aux-hpd-bridge: repeat a report nobody has heard
 
@@ -12,6 +12,8 @@ next change: a screen that was there at boot stays dark.
 
 Remember the last status and report it again when hot plug detection is
 enabled, but only if it has been reported while it was not.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 ---
  drivers/gpu/drm/bridge/aux-hpd-bridge.c | 80 ++++++++++++++++++++++++-
  1 file changed, 79 insertions(+), 1 deletion(-)

@@ -1,5 +1,5 @@
 From fff7dba8c7eda102b5f70d99d79c7295d5750a7a Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 19:03:49 +0000
 Subject: [PATCH] drm/msm/dp: hold one runtime PM reference per plugged sink
 
@@ -25,6 +25,8 @@ that the unplug handler does its whole job.
 
 Repeated connected events are still processed in full, since the detect
 function sets ->plugged without reading the link capabilities.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 ---
  drivers/gpu/drm/msm/dp/dp_display.c | 33 +++++++++++++++++++----------
  1 file changed, 22 insertions(+), 11 deletions(-)

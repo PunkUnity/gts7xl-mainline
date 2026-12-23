@@ -1,5 +1,5 @@
 From 74d5edf5736e434b29e506bbe02d6b0ebf777ce4 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 19:06:04 +0000
 Subject: [PATCH] usb: typec: max77705: keep a log of the last port events in
  debugfs
@@ -18,6 +18,8 @@ Discover Identity are left out, so nothing in it identifies the partner.
 Reading the debugfs file "vdm" takes eight commands. Keep those out of the
 log, and stop at the first one that times out, so that looking at a stuck
 mailbox does not block the port for 24 seconds.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 ---
  drivers/usb/typec/max77705_usbc.c | 102 ++++++++++++++++++++++++++++--
  1 file changed, 97 insertions(+), 5 deletions(-)

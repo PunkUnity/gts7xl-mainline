@@ -1,5 +1,5 @@
 From dd7916b8863315cbcc6fac852e6148d72ddbed7c Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 19:06:25 +0000
 Subject: [PATCH] usb: typec: max77705: end the wait when the firmware drops a
  command
@@ -14,6 +14,8 @@ Let the message end the wait. As the vendor driver does, send the command
 again, at most twice, but not a VDM request, which the DP state machine
 repeats on its own. The settle time after a failed command stays, so that
 an answer that arrives after all is not taken for the next command's.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
 ---
  drivers/usb/typec/max77705_usbc.c | 30 +++++++++++++++++++++++++++---
  1 file changed, 27 insertions(+), 3 deletions(-)
