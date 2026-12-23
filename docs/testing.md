@@ -4,7 +4,8 @@ Tests for the tablet, one section each. This page replaces `PANEL-TEST.md`, `TES
 
 Where things stand:
 
-- After a new kernel: the first four tests passed on v7.4, the last ones are open.
+- After a new kernel: the first four tests passed on v7.4 (7.4.0-gts7xl-1), the last ones are open.
+- Build 2 (7.4.0-gts7xl-2): nothing run yet.
 - Clock across reboots: confirmed 2026-11-08. The optional patch is untested.
 - Sensors: confirmed 2026-11-08, magnetometer calibration 2026-12-05.
 - Thermal sensors and throttling: confirmed 2026-11-08.
@@ -49,6 +50,46 @@ Steps 1 to 4 passed on v7.4 (2026-12-23). Not run on v7.4 yet:
 
 8. Direct charging: a PPS charger, battery below 80 %.
 9. A picture and sound over HDMI, through a hub with its own charger.
+
+## Build 2 (nothing run yet)
+
+What 7.4.0-gts7xl-2 changes, on top of the list above. Before you install it, note two things on the old kernel, or there is nothing to compare with: the frame rate of one game scene after 15 minutes, and this count after a day of use:
+
+    sudo dmesg | grep -c "Failed to set mailbox cmd" 
+
+1. Screen. Hub with its charger and the screen, plugged in while the tablet runs. Get `tools/screen-report.sh` of this version onto the tablet (docs/TABLET-GUIDE.md, chapter 18), then:
+
+       bash ~/screen-report.sh 
+
+   You should see `connected`, a trained link with 2 lanes, and `DP active` under "USB-C steps". The last line is `SCREEN-REPORT-DONE`. The report is saved as `screen-report.txt` in the home folder.
+
+2. Unplug and plug the hub in 20 times, and wait for the picture each time. Then 10 times quickly: pull it when the picture appears, back within a second. If one stays dark, do not restart; run the report first.
+
+3. Start the tablet with hub, charger and screen plugged in, 5 times. Once, on an older kernel, the tablet's own panel was green after such a start. If that happens, unplug the hub and start again.
+
+4. Only if test 2 fails: leave the clearing of the firmware's queue out, and do test 2 again. A restart undoes this.
+
+       echo N | sudo tee /sys/module/max77705_usbc/parameters/clear_on_detach 
+
+5. A USB stick, a controller and a headset at a hub without a charger, each alone. They must work as before.
+
+6. Speakers: play something, stop, play again, 10 times, also after logging out and in. All four must play each time, and the count from above should stay 0. If they misbehave, 0134 is the patch to drop.
+
+7. GPU memory vote, during a game:
+
+       sudo grep -A 12 "^ebi" /sys/kernel/debug/interconnect/interconnect_summary 
+
+   You should see a line `3d00000.gpu` with 1761718, 6074218 or 10687500 that follows the GPU's clock. The same scene after 15 minutes must not be slower than before; else drop 0133.
+
+8. Video: play a clip, wait two seconds, play the next, many times. No stall, and no `Unbalanced enable for IRQ` in `sudo dmesg`.
+
+9. Cameras: open and close each of the three 20 times.
+
+10. A USB keyboard at the password screen, if the installation is encrypted: it must type as before.
+
+11. Android apps: binder is there if this prints a line. Waydroid and DroidLoom themselves were never run with this kernel.
+
+        grep binder /proc/filesystems 
 
 ## Clock across reboots
 

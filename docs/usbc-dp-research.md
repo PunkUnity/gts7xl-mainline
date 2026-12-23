@@ -1,6 +1,6 @@
 # USB-C host and DisplayPort Alt Mode: research and plan
 
-The plan (up to "Top uncertainties") was written on 2026-11-04, before anything ran on a tablet. Its facts come from source; unverified claims say so. Since 2026-11-07 host mode, charging and HDMI work: see the "Results" sections at the end.
+The plan (up to "Top uncertainties") was written on 2026-11-04, before anything ran on a tablet. Its facts come from source; unverified claims say so. Since 2026-11-07 host mode, charging and HDMI work: see the "Results" sections at the end. "Build 2" lists what changed since.
 
 Sources, cited below as:
 - `S:` Samsung T970 GPL kernel, shezik/samsung-kernel-T970XXS7DXH1, branch `dev`, 0389517ca61a. `DT:` is `arch/arm64/boot/dts/samsung/gts7xl/kona-sec-gts7xlwifi-eur-overlay-r06.dts` in that tree (decompiled, numeric phandles).
@@ -270,6 +270,32 @@ Manual bring-up, kept for debugging: `research/dp-up.sh` and `research/dp-test-d
 - Userspace: `audio-up` routes MultiMedia3 and offers a PulseAudio sink "HDMI" (hw:0,2, 100%) only while DP-1 is connected. Opening the DP device with nothing connected wedges the ADSP's DP port until reboot.
 
 Open: tablet as source (firmware never discovers; sending Discover Identity there makes the mailbox stop answering), hub needing a power cycle after some replugs (a phone recovers on the same hub, so something on attach differs), USB 3 (dwc3 is built in and the QMP a module: deferred-probe timeout, dwc3 init fails, the display comes up late), pin C (AUX fails after the QMP switch to DP-only).
+
+### Build 2 (2026-12-23, not on the tablet yet)
+
+0135-0160 are for 7.4.0-gts7xl-2. The driver ran on a PC against a simulated firmware and hub that follow Samsung's source and the findings above; firmware 52.00 may answer differently. No hub, screen or cable was used.
+
+| Situation | Before | With build 2 |
+|---|---|---|
+| Replug with charger and screen on the hub | sometimes dark until a restart or until the hub loses power | each plug starts from a reset PHY, a controller that was off and an empty firmware queue (0140-0143, 0147) |
+| Quick replug while the EDID is being read | not noticed | noticed in the interrupt (0158) |
+| Request lost (SYSMsg 0x33, 0x80) or crossed with an Attention | 3 s wait, start over, 5 tries | repeated at once (0146, 0152, 0153) |
+| Hub without a screen | asked again every 3 s | waits for the hub's message (0151) |
+| Hub still in DP mode and refuses Enter Mode | dark until the next plug | goes on with Configure (0159) |
+| Screen there before the display driver listens | dark | reported again (0160) |
+| PD hard reset | dark until the next plug | entered again (0156) |
+| Partner that only offers pin E | "no usable pin assignment" | used with 2 lanes (0154, 0155) |
+| Mailbox stuck while the tablet is the source | VBUS up to 3 s at an open port | off within 0.75 s (0148) |
+
+Unchanged: no picture while the tablet feeds the hub, 2 lanes, USB 2, 9 V and 1.65 A, 900 mA out.
+
+To look and to try:
+
+- `tools/screen-report.sh` prints port, link, steps and messages. The steps come from `log` in the debugfs folder of `max77705_usbc` (0145), the last 128 lines. Serial numbers and the partner's identity are left out.
+- `/sys/module/max77705_usbc/parameters/clear_on_detach`: N leaves opcode 0x70 out, to compare.
+- `/sys/module/msm/parameters/dp_max_link_rate`: 810000 allows HBR3 from the next plug on, 0 is the default (HBR2).
+
+That a PHY without a reset or a missed unplug is what keeps the screen dark here is likely, not measured. Tests: [testing.md](testing.md), "Build 2".
 
 ### For other MAX77705 devices
 
