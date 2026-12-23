@@ -130,7 +130,8 @@ Decision: Linux or Android, not both. An installer in the boot image starts when
 - [ ] ztOS (github.com/Zerone-Laboratories/ztOS, GPL-3.0): build its GSI in CI and write a device layer for this tablet; listed in the installer as not ready
 - [x] Hold volume up at power on to open the installer
 - [x] Installer progress bars and rounded UI
-- [ ] Waydroid: enable binder in the kernel
+- [x] Waydroid: enable binder in the kernel
+- [ ] Waydroid and DroidLoom: run both on the tablet with 7.4.0-gts7xl-2 or newer
 - [ ] `f2fs` as root filesystem, optional
 
 ## Release
