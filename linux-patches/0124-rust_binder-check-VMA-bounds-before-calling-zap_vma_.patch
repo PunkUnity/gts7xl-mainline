@@ -1,0 +1,57 @@
+From e75f83ef37e099c35a637fb834bce3c4e3abe162 Mon Sep 17 00:00:00 2001
+From: Alice Ryhl <aliceryhl@google.com>
+Date: Tue, 1 Dec 2026 10:19:27 +0000
+Subject: [PATCH] rust_binder: check VMA bounds before calling zap_vma_range()
+
+[ Upstream commit aec75235e73033aa7414f54ebb72ec995fc870a2 in char-misc-next,
+  not in mainline as of 2026-12-22 ]
+
+If userspace partially unmaps the tail of a binder VMA, the shrinker
+still finds the shortened VMA at `vma_addr` and passes an out-of-bounds
+`user_page_addr` to zap_vma_range().
+
+Currently this out-of-bounds operation leads to zap_vma_range() printing
+a warning and doing nothing. However, this warning has a TODO to replace
+it with a WARN_ONCE(), which must not be reachable from userspace.
+Another patch series has been posted [1] to fix this TODO, thus, check
+that the page falls within the vma before calling zap_vma_range().
+
+Note that Binder doesn't really support remapping or punching holes in
+its VMA, so we accept that pages in the VMA aren't reachable for removal
+by the shrinker when this occurs. But we must still ensure that it
+cannot be used to trigger a WARN_ON() or other bad behavior.
+
+Reported-by: FUJITA Tomonori <tomo@flapping.org>
+Closes: https://lore.kernel.org/r/20261201.110643.1613182710699989646.tomo@flapping.org
+Fixes: eafedbc7c050 ("rust_binder: add Rust Binder driver")
+Cc: stable@kernel.org
+Link: https://lore.kernel.org/rust-for-linux/20261130230914.739923-1-tomo@flapping.org/ [1]
+Signed-off-by: Alice Ryhl <aliceryhl@google.com>
+Tested-by: Ivan Tverdokhleb <mbkchelofficialdev@gmail.com>
+Tested-by: FUJITA Tomonori <fujita.tomonori@gmail.com>
+Reviewed-by: FUJITA Tomonori <fujita.tomonori@gmail.com>
+Acked-by: Carlos Llamas <cmllamas@google.com>
+Link: https://patch.msgid.link/20261201-binder-vma-lookup-v1-1-5e8b1150975b@google.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+---
+ drivers/android/binder/page_range.rs | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/android/binder/page_range.rs b/drivers/android/binder/page_range.rs
+index b0c797523b..422ceff7e8 100644
+--- a/drivers/android/binder/page_range.rs
++++ b/drivers/android/binder/page_range.rs
+@@ -750,7 +750,9 @@ fn drop(self: Pin<&mut Self>) {
+ 
+     if let Some(vma) = check_vma(&vma_read, range_ptr) {
+         let user_page_addr = vma_addr + (page_index << PAGE_SHIFT);
+-        vma.zap_vma_range(user_page_addr, PAGE_SIZE);
++        if user_page_addr < vma.end() {
++            vma.zap_vma_range(user_page_addr, PAGE_SIZE);
++        }
+     }
+ 
+     drop(vma_read);
+-- 
+2.43.0
+

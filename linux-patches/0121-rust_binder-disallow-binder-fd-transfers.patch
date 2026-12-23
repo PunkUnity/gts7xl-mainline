@@ -1,0 +1,59 @@
+From a232e641c0c8266c33faf07a276ea1d5b541073f Mon Sep 17 00:00:00 2001
+From: Carlos Llamas <cmllamas@google.com>
+Date: Sat, 21 Nov 2026 18:28:02 +0000
+Subject: [PATCH] rust_binder: disallow binder fd transfers
+
+[ Upstream commit 52b1b4a451e3708662278fc48010a47a17fa3816 in char-misc-next,
+  not in mainline as of 2026-12-22 ]
+
+Transferring a binder device fd via BINDER_TYPE_FD or BINDER_TYPE_FDA
+has no valid use case and can create direct reference cycles that
+prevent Process::release() from running when a queued transaction is
+left unread. Moreover, a binder file is bound to the opening process's
+task, credentials, and mmap state, so transferring it to another
+process breaks binder's per-process ownership model.
+
+Disallow binder device fd transfers by returning EINVAL in
+Allocation::info_add_fd().
+
+Signed-off-by: Carlos Llamas <cmllamas@google.com>
+Link: https://patch.msgid.link/20261121182803.2600723-1-cmllamas@google.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+---
+ drivers/android/binder/allocation.rs | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/android/binder/allocation.rs b/drivers/android/binder/allocation.rs
+index 927bf47d5d..f998744f07 100644
+--- a/drivers/android/binder/allocation.rs
++++ b/drivers/android/binder/allocation.rs
+@@ -9,7 +9,11 @@
+     bindings,
+     fs::file::{File, FileDescriptorReservation},
+     prelude::*,
+-    sync::{aref::ARef, Arc},
++    sync::{
++        aref::ARef,
++        atomic::{atomic_load, Relaxed},
++        Arc,
++    },
+     transmute::{AsBytes, FromBytes},
+     uaccess::UserSliceReader,
+     uapi,
+@@ -182,6 +186,13 @@ pub(crate) fn info_add_fd(
+         buffer_offset: usize,
+         close_on_free: bool,
+     ) -> Result {
++        // SAFETY: `file` is valid and any concurrent `f_op` writes are atomic.
++        let f_op = unsafe { atomic_load(&raw mut (*file.as_ptr()).f_op, Relaxed) };
++        if core::ptr::eq(f_op, &crate::rust_binder_fops.0) {
++            // Binder FD transfers are not allowed.
++            return Err(EINVAL);
++        }
++
+         self.get_or_init_info().file_list.files_to_translate.push(
+             FileEntry {
+                 file,
+-- 
+2.43.0
+
