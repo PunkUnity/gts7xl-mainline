@@ -5,8 +5,9 @@ Short dated findings, newest first. Status lives in README.md.
 ## 2026-12-23: v7.4 runs on the tablet
 
 - 7.4.0-gts7xl-1 with 118 patches, built on the PC in 6.5 minutes, installed with tools/build-kernel.sh over a phone hotspot, started at the first try. install-kernel.sh after: oops 0, CmaTotal 32768 kB, slpi, cdsp and adsp running, 12 sensors, 4 amps with firmware, Wi-Fi up, Bluetooth active with uhid, no failed service. Way back: 7.4.0-rc5-gts7xl.
-- taint 512 has a source now: a clock is disabled and unprepared once too often at 1.8 s, clk.c:1259 and clk.c:1118, both from the same kworker. Which clock is still open, the call trace is needed. 0075 does that pair of calls in the DSI PHY's runtime suspend, so it is the first suspect, not proven.
-- Not done yet: 8 GB write test, screen off and on 50 times, restart time with 0107, pacman -Syu.
+- 8 GB write test passed on it (tools/ufs-watch.sh, no stall, lowest free memory 72 MB, oops 0).
+- taint 512 has a source now: clk.c:1259 and clk.c:1118 at 1.8 s, once per start. Trace: dsi_phy_driver_probe -> of_clk_add_hw_provider -> clk_core_reparent_orphans_nolock -> __clk_set_parent_after -> clk_core_disable. When the DSI PHY registers its PLL clocks, a display clock that waited for this parent is moved over and turned off once more than it was turned on. The picture works, so it is only a wrong count as far as we can see. Not the runtime suspend of 0075. Open: which clock, and why the count is 0.
+- Not done yet: screen off and on 50 times, restart time with 0107, pacman -Syu.
 
 ## 2026-12-23: audit before building v7.4
 
@@ -66,7 +67,7 @@ Short dated findings, newest first. Status lives in README.md.
 - The heap is handed over at probe since 9e47ad9c562e (in v7.4-rc5, not in v7.3), so the 7.3 builds did not have this.
 - v7.4 (2026-12-20) has the fix, and 9fb0037607f8 there replaces 0081 (it keeps userspace_init_fs for Android's init). The other 104 patches apply to v7.4 with `git am`, unchanged. The device tree and the 39 patched files in our config compile. Not built in full, not booted.
 - If it ever comes back: UFS VCC is next. KLUDG4UHDB-B2D1 (UFS 3.1) runs at 2.960 V, stock lowers 3.x devices to 2.504 V after detection.
-- Open: taint 512 (a WARN) is set on every boot, before and after 0106; source not found yet.
+- Taint 512 (a WARN) is set on every boot, before and after 0106; source: see 2026-12-23.
 
 ## 2026-12-05 night: Linux 7.4-rc5 through `pacman -Syu`
 
