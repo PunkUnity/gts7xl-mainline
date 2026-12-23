@@ -92,7 +92,7 @@ while read -r r; do
 		echo 'fn main() {}' | "$r/bin/rustc" -o "$W/rusttest" - 2> /dev/null && { RUST=$r; break; }
 done < <(find "$W/rust" "$HOME" /opt -maxdepth 6 -path "*/$RUST_NAME/bin/rustc" 2> /dev/null || true)
 if [ -z "$RUST" ]; then
-	echo "downloading Rust from kernel.org, about 235 MB"
+	echo "downloading Rust from kernel.org, 245 MB. Nothing moves here until it is done"
 	get "$W/$RUST_NAME.tar.xz" "$RUST_SHA" "https://www.kernel.org/pub/tools/llvm/rust/files/$RUST_NAME.tar.xz"
 	rm -rf "$W/rust"; mkdir "$W/rust.new"
 	tar -xJf "$W/$RUST_NAME.tar.xz" -C "$W/rust.new"
@@ -109,13 +109,15 @@ done
 if [ -z "$BINDGEN" ]; then
 	echo "making bindgen, one or two minutes"
 	get "$W/bindgen-cli-$BINDGEN_VERSION.crate" "$BINDGEN_SHA" "https://static.crates.io/crates/bindgen-cli/bindgen-cli-$BINDGEN_VERSION.crate"
-	rm -rf "$W/bindgen" "$W/bindgen.new"; mkdir "$W/bindgen.new"
-	tar -xzf "$W/bindgen-cli-$BINDGEN_VERSION.crate" -C "$W/bindgen.new"
-	# Its own CARGO_HOME: the PC's Rust and ~/.cargo stay as they are
-	CARGO_HOME=$W/bindgen.new/cargo RUSTC=$RUST/bin/rustc "$RUST/bin/cargo" install --locked \
-		--path "$W/bindgen.new/bindgen-cli-$BINDGEN_VERSION" --target-dir "$W/bindgen.new/target" --root "$W/bindgen" >> "$LOG" 2>&1 ||
-		{ tail -n 5 "$LOG"; stop "could not make bindgen"; }
-	rm -rf "$W/bindgen.new"
+	rm -rf "$W/bindgen"; B=$(mktemp -d /var/tmp/bindgen.XXXXXX)
+	tar -xzf "$W/bindgen-cli-$BINDGEN_VERSION.crate" -C "$B"
+	# cargo reads .cargo/config.toml in every folder above the source, so not below $HOME:
+	# the PC's own Rust settings stay out of this, and its ~/.cargo stays as it is
+	(unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER "${!CARGO_BUILD_@}" "${!CARGO_TARGET_@}"
+	CARGO_HOME=$B/cargo RUSTC=$RUST/bin/rustc "$RUST/bin/cargo" install --locked \
+		--path "$B/bindgen-cli-$BINDGEN_VERSION" --target-dir "$B/target" --root "$W/bindgen") >> "$LOG" 2>&1 ||
+		{ tail -n 5 "$LOG"; rm -rf "$B"; stop "could not make bindgen"; }
+	rm -rf "$B"
 	BINDGEN=$W/bindgen/bin/bindgen
 fi
 ok "$BINDGEN"
