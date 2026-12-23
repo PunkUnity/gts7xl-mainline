@@ -92,7 +92,7 @@ Loading `msm` stops the bootloader's link: its DSI PHY probe logs `DSI PLL(0) lo
 | 1 | Default. First `prepare` sends `28`, waits 20ms, sends `10`, waits 100ms, then resets. Stock TCON wait |
 | 2 | Holds reset from probe until the first `prepare`. Stock TCON wait |
 
-Tested 2026-11-04, five boots: no mode removes the line, mode 2 gave nothing over mode 1. The panel driver still loads after `msm`. Removing the line would need the panel blanked before `msm` loads, over the bootloader's live link. See `PANEL-TEST.md`.
+Tested 2026-11-04, five boots: no mode removes the line, mode 2 gave nothing over mode 1. The panel driver still loads after `msm`. Removing the line would need the panel blanked before `msm` loads, over the bootloader's live link. See [testing.md](testing.md).
 
 Stock values, from `techpack/display/msm` in the T970XXS7DXH1 source: off sequence `samsung,display_off_tx_cmds_revA`, reset `<0 1>, <1 1>`, TCON wait of 200ms then up to 300ms in `wait_tcon_ready()`. `samsung,delay-after-tcon-ready` is not set for S6TUUM3, unlike S6TUUM0 to 2.
 
