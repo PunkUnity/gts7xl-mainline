@@ -11,6 +11,8 @@ Short dated findings, newest first. Status lives in README.md.
 
 ## 2026-12-23: move to Linux v7.4
 
+- Rehearsed in QEMU with the real boot image, package and partition numbers (22 boot, 36 data): install, lost connection during the install, second run, restart, `back`, power cut while pacman was unpacking, repair by the next run, restart. tools/gaming-setup.sh: setup, undo, setup, restart. QEMU has none of the tablet's hardware: screen, touch, Wi-Fi, sound and sensors are still untested with this kernel.
+- Landlock is on: without it pacman -Sy only works with DisableSandbox, which our installer sets. Sync and download in the sandbox work in QEMU.
 - `config/linux.version` names the release, its commit and our build number; build.yml and tools/build-kernel.sh read it. 0081 is upstream (9fb0037607f8, 4fed2dfd842a), so is 0106 (c5e78d1c30a5). The other 104 patches apply unchanged; numbers keep their gaps.
 - All changes from v7.4-rc5 to v7.4 were read against this tablet: nothing found that would stop it from starting or touch storage. Useful here: the fastrpc fixes for interrupted sensor calls, Bluetooth off/on, a lockup when a thread calls exec while another gets a signal.
 - 0107: pca9468 dereferenced NULL in its shutdown callback at every restart and power-off (client data never set). From the code, not caught in a log: check that `systemctl poweroff` stays off and that a restart is about 30 s quicker.
