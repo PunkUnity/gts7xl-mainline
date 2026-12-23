@@ -2,6 +2,34 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-23: corrections to these notes
+
+Read against this repository at ec80155. Nothing new was run on the tablet.
+
+- Old patch numbers: the move to v7.4-rc5 (2d50e2e) renumbered `linux-patches/`. Entries about work before it use the old numbers. Old 0068-0075 are now one lower, 0077-0083 two lower, 0085-0102 three lower. 0076 (UFS lane clocks) and 0084 (drm fence) were dropped. So PPS and the PCA9468 charger (0096, 0097) are the files 0093 and 0094, both microphones (0098) is 0095, pen dock (0099) is 0096, clean handoff (0080) is 0078. The 2026-12-06 entry mixes both: its 0075/0077 (camcc, DSI PHY) are the files 0074 and 0075, its 0101-0105 match. The 7.4-rc5 entry of 2026-12-05 counts differently again: its 0075 and 0083 (dropped) are the old files 0076 and 0084. Entries from 2026-12-22 on match.
+- Still old in other files: README.md (pen 0099, microphones 0098, fast charging 0096 and 0097, sleep votes 0075-0078; 0101 there is right), docs/display.md (0080), docs/sensors.md (0072, now 0071).
+- docs/display.md still says "No run has shown a correct picture yet" under "Still unexplained". Runs 19 and 20 in the same file did. Remove the line.
+- ramoops: "did not survive the key reset" (2026-12-22) says too much. It only means that no record was there afterwards. gts7xl-hw turns `ignore_loglevel` off and sets the console level to 1, and that keeps later messages out of ramoops. So it is open whether the RAM was lost, or the messages were never in it, or something else failed.
+  To test once: `dmesg -n 8`, write one marked line to /dev/kmsg, then compare a normal restart, a panic (panic=30 restarts by itself) and a key reset. Look in /sys/fs/pstore and /var/lib/systemd/pstore.
+- docs/suspend-drain.md says the sleep blocker "is not a mainline kernel bug". Too strong. Votes held on the kernel side were found later (2026-12-06; 0105 fixes a part of them). With them gone the drain stayed at 164 mA. What holds CX is unknown.
+- TODO.md is older than these notes: main mic (works since 2026-12-05), magnetometer calibration, PPS charging, the closing cover (0062) and the sensors under "Not started" are done. "Waydroid: enable binder" now means the Rust binder, see below. README.md still says that RFCOMM is not built; it is on in the defconfig and untested.
+- The working instructions in the repository root still describe v7.3, its module folder and the old build path. Right: v7.4, `config/linux.version` and tools/build-kernel.sh.
+
+## 2026-12-23: gaps found while rereading
+
+- Long writes: run the 8 GB test (tools/ufs-watch.sh) before a large install on a new kernel or device tree. The hang of 2026-12-22 looked like a storage fault. Clock scaling and dirty limits were the wrong track; it was gone with 0106. The cause is likely, not proven, see that entry. Not in TODO.md yet: UFS VCC (2.960 V, stock 2.504 V) is the next thing to check if it comes back.
+- A pacman run that was cut off can leave `db.lck` and half package entries. The lock stops every later install. A half entry stops every install of that package. tools/install-kernel.sh cleans them up for its own run. There is no guide for doing it by hand: remove the lock only if no pacman runs. `pacman -Dk` names the broken entries ("description file is missing"). Reinstalling over such an entry fails. Move its folder out of /var/lib/pacman/local first, then install the package again with `--overwrite` for its files. Tried with a test package and an empty database on the PC, not on the tablet.
+- `DETECT_HUNG_TASK`, the softlockup detector and `WQ_WATCHDOG` are only in config/gaming.config. CI and tools/build-kernel.sh both merge it. gts7xl_defconfig alone sets none of them.
+- rootfs/arch-setup.sh adds [gts7xl] with `SigLevel = Optional TrustAll` and sets no IgnorePkg. The kernel is locked only after tools/install-kernel.sh ran.
+- gts7xl-firstboot looks for a logical partition by its plain name or with `_a`. Fine here. Do not reuse it on a device that can run from slot B.
+- `CONFIG_CMDLINE` has no list of reasons. Known: panic=30 restarts 30 s after a panic, keep_bootcon keeps the early console, firmware_class.path avoids the -ELOOP of iris (see the Venus entry).
+
+## 2026-12-23: in progress, no results yet
+
+- Binder: v7.4 has no C driver. The Rust one needs CONFIG_RUST and a Rust toolchain in the build. It is being added for Waydroid and DroidLoom. gts7xl_defconfig still sets ANDROID_BINDER_IPC and ANDROID_BINDERFS, which v7.4 no longer has.
+- A pacman source for our kernel builds is being prepared. The v7.4 kernel now on the tablet came from tools/build-kernel.sh.
+- Perpetua's patches (denialwm/linux-perpetua, 7.3) are being read for fixes that fit this tablet. Not finished.
+
 ## 2026-12-23: v7.4 runs on the tablet
 
 - 7.4.0-gts7xl-1 with 118 patches, built on the PC in 6.5 minutes, installed with tools/build-kernel.sh over a phone hotspot, started at the first try. install-kernel.sh after: oops 0, CmaTotal 32768 kB, slpi, cdsp and adsp running, 12 sensors, 4 amps with firmware, Wi-Fi up, Bluetooth active with uhid, no failed service. Way back: 7.4.0-rc5-gts7xl.
