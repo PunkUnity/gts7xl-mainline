@@ -1,0 +1,43 @@
+From 7a284078974bf9bcdf6bc17d2db7d2bf5da96f66 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 19:03:08 +0000
+Subject: [PATCH] drm/msm/dp: reset the AUX channel after every failed transfer
+
+msm_dp_aux_transfer() resets the AUX block after a failed transfer only if
+the HPD block of the controller reports a connected link. With DisplayPort
+over USB-C the HPD state arrives from the Type-C side and that register
+always reads as disconnected, so the reset never happens: once a transfer
+has timed out, the following ones start on an AUX block that may still be
+busy with the old one.
+
+Reset it after every failed transfer. The vendor driver for this SoC does
+the same (dp_aux_transfer() in techpack/display/msm/dp/dp_aux.c). The
+transfer is only started with the link expected to be up, so an unplugged
+connector does not get here.
+---
+ drivers/gpu/drm/msm/dp/dp_aux.c | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_aux.c b/drivers/gpu/drm/msm/dp/dp_aux.c
+index f46d96b0e4..0e6971fca7 100644
+--- a/drivers/gpu/drm/msm/dp/dp_aux.c
++++ b/drivers/gpu/drm/msm/dp/dp_aux.c
+@@ -411,9 +411,12 @@ static ssize_t msm_dp_aux_transfer(struct drm_dp_aux *msm_dp_aux,
+ 			if (!(aux->retry_cnt % MAX_AUX_RETRIES))
+ 				phy_calibrate(aux->phy);
+ 		}
+-		/* reset aux if link is in connected state */
+-		if (msm_dp_aux_is_link_connected(msm_dp_aux))
+-			msm_dp_aux_reset(aux);
++		/*
++		 * Always reset: with USB-C the HPD block of the controller
++		 * never sees the sink, so its state says nothing here, and a
++		 * hung AUX channel would stay hung.
++		 */
++		msm_dp_aux_reset(aux);
+ 	} else {
+ 		aux->retry_cnt = 0;
+ 		switch (aux->aux_error_num) {
+-- 
+2.43.0
+

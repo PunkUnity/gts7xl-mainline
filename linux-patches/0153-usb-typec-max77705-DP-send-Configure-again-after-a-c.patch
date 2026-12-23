@@ -1,0 +1,83 @@
+From 73080fe8802249a5cc577bf503555d5533a3dc3a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 19:08:57 +0000
+Subject: [PATCH] usb: typec: max77705: DP: send Configure again after a
+ crossed Attention
+
+DP Configure is sent right after the partner has reported a connected
+screen, and hubs like to send another Attention at that moment. If both
+cross, the reply to the mailbox command holds the partner's Attention, and
+the Configure was not sent.
+
+Read that reply, which was not looked at so far, and send Configure again
+in this case, as the vendor driver does. The tries are shared with those
+after a power negotiation, three per attach.
+---
+ drivers/usb/typec/max77705_usbc.c | 29 ++++++++++++++++++++++++-----
+ 1 file changed, 24 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/usb/typec/max77705_usbc.c b/drivers/usb/typec/max77705_usbc.c
+index c27c2a2031..e577bb4b46 100644
+--- a/drivers/usb/typec/max77705_usbc.c
++++ b/drivers/usb/typec/max77705_usbc.c
+@@ -1624,9 +1624,17 @@ static bool dp_prefer_pin_c;
+ module_param(dp_prefer_pin_c, bool, 0644);
+ MODULE_PARM_DESC(dp_prefer_pin_c, "DP alt mode: prefer pin C (4 lanes, no USB3) over D");
+ 
++/*
++ * Send one of max77705_vdm_reqs. The reply is [message header] [VDM header],
++ * the first byte 0xff if there is nothing in it. Returns 1 if it holds an
++ * Attention of the partner instead of an answer: the two crossed, and the
++ * firmware has not sent ours (usbc.c:2246-2265).
++ */
+ static int max77705_usbc_vdm_send(struct max77705_usbc *u, const char *name)
+ {
++	u8 reply[5] = { 0xff };
+ 	unsigned int i;
++	u32 hdr;
+ 	int ret;
+ 
+ 	for (i = 0; i < ARRAY_SIZE(max77705_vdm_reqs); i++) {
+@@ -1635,10 +1643,16 @@ static int max77705_usbc_vdm_send(struct max77705_usbc *u, const char *name)
+ 		if (strcmp(name, r->name))
+ 			continue;
+ 		ret = max77705_usbc_cmd(u, MAX77705_OP_SET_VDM_REQ, r->data,
+-					r->len, NULL, 0);
++					r->len, reply, sizeof(reply));
+ 		if (ret)
+ 			dev_warn(u->dev, "DP: %s request failed (%d)\n", name, ret);
+-		return ret;
++		if (ret || reply[0] == 0xff)
++			return ret;
++
++		hdr = get_unaligned_le32(&reply[1]);
++		max77705_usbc_log(u, "%s reply %02x header %08x", name, reply[0], hdr);
++		return PD_VDO_SVDM(hdr) && PD_VDO_CMD(hdr) == CMD_ATTENTION &&
++		       PD_VDO_CMDT(hdr) == CMDT_INIT;
+ 	}
+ 	return -EINVAL;
+ }
+@@ -1894,12 +1908,17 @@ static void max77705_usbc_dp_wait(struct max77705_usbc *u, unsigned int ms)
+ static void max77705_usbc_dp_request(struct max77705_usbc *u, const char *name,
+ 				     enum max77705_dp_state state)
+ {
+-	int ret = max77705_usbc_vdm_send(u, name);
++	int ret;
++
++	do {
++		ret = max77705_usbc_vdm_send(u, name);
++	} while (ret > 0 && state == MAX77705_DP_CONFIGURE &&
++		 u->dp_resends++ < MAX77705_DP_RESENDS);
+ 
+ 	u->dp_req = name;
+ 	u->dp_state = state;
+-	max77705_usbc_dp_wait(u, ret ? MAX77705_DP_KICK_MS :
+-				       MAX77705_DP_DISCOVER_MS);
++	max77705_usbc_dp_wait(u, ret < 0 ? MAX77705_DP_KICK_MS :
++					   MAX77705_DP_DISCOVER_MS);
+ }
+ 
+ /*
+-- 
+2.43.0
+

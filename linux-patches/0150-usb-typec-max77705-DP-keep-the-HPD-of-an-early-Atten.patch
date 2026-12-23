@@ -1,0 +1,61 @@
+From d3bb0b74cf178f6f31cad70cecfec70e8ffb9b41 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 19:08:20 +0000
+Subject: [PATCH] usb: typec: max77705: DP: keep the HPD of an early Attention
+
+A partner can report HPD in an Attention before the driver has seen the
+answer to DP Configure. The Attention is read, but ignored in that state,
+and once Configure is acknowledged the driver looks at the older answer to
+DP Status, which still says HPD low. The screen then stays dark until the
+partner sends another Attention, which it has no reason to do.
+
+Remember which of the two carried the latest status and read that one.
+---
+ drivers/usb/typec/max77705_usbc.c | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/usb/typec/max77705_usbc.c b/drivers/usb/typec/max77705_usbc.c
+index fccf274065..b6f991a894 100644
+--- a/drivers/usb/typec/max77705_usbc.c
++++ b/drivers/usb/typec/max77705_usbc.c
+@@ -375,6 +375,7 @@ struct max77705_usbc {
+ 	bool dp_hpd_want;	/* as the partner last said */
+ 	struct delayed_work dp_hpd_work;
+ 	struct delayed_work dp_kick_work;
++	u8 dp_status_sub;	/* VDM with the latest DP status, 0x10 or 0x06 */
+ 	unsigned int dp_kicks;
+ };
+ 
+@@ -1726,6 +1727,7 @@ static void max77705_usbc_dp_reset(struct max77705_usbc *u)
+ 		max77705_usbc_dp_mux(u, TYPEC_STATE_SAFE, false);
+ 	u->dp_state = MAX77705_DP_IDLE;
+ 	u->dp_pins = 0;
++	u->dp_status_sub = 0;
+ 	u->dp_kicks = 0;
+ 	cancel_delayed_work(&u->dp_kick_work);
+ }
+@@ -1787,6 +1789,7 @@ static void max77705_usbc_dp_status(struct max77705_usbc *u, u8 sub)
+ 		return;
+ 	vdo = get_unaligned_le32(&buf[MAX77705_VDM_VDO(0)]);
+ 	dev_dbg(u->dev, "DP: status 0x%08x\n", vdo);
++	u->dp_status_sub = sub;
+ 
+ 	if (u->dp_state == MAX77705_DP_ACTIVE) {
+ 		max77705_usbc_dp_hpd(u, vdo & DP_STATUS_HPD_STATE);
+@@ -1909,8 +1912,11 @@ static void max77705_usbc_dp_event(struct max77705_usbc *u,
+ 			 u->dp_mode == TYPEC_DP_STATE_D ? 'D' : 'C',
+ 			 u->orientation == TYPEC_ORIENTATION_REVERSE ? "CC2" : "CC1");
+ 		max77705_usbc_dp_mux(u, u->dp_mode, true);
+-		/* HPD follows in an Attention; the status may already carry it */
+-		max77705_usbc_dp_status(u, 0x10);
++		/*
++		 * HPD follows in an Attention, or came already while Configure
++		 * was on its way.
++		 */
++		max77705_usbc_dp_status(u, u->dp_status_sub);
+ 	}
+ 
+ 	if (ev->pd & MAX77705_PD_DP_ATTENTION)
+-- 
+2.43.0
+

@@ -1,0 +1,67 @@
+From 361410f19cd1f5beffe4ecff6a914cc960397d58 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Yannick=20M=C3=BCller?= <mail@ynnk.dev>
+Date: Fri, 27 Nov 2026 09:45:10 +0100
+Subject: [PATCH] HID: usbhid: drop pending output reports in usbhid_stop()
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+[ Upstream commit 138a654d6f049611f6f2265bd54f56fedd2a2b16 ]
+
+Each entry of the queue (usbhid->out[]) points to the
+struct hid_report it was built from. The queue lives in struct
+usbhid_device, which exists as long as usbhid is bound to the USB
+interface. The reports only live as long as one HID driver binding:
+hid_device_remove() frees them with hid_close_report() right after the
+driver has stopped the device.
+
+usbhid_stop() empties the control queue but not the output queue, and
+usbhid_start() does not reset it. Output reports that are still queued
+when the HID driver is unbound, for example because the device has not
+completed its interrupt-OUT transfers, therefore survive a rebind. The
+first output report after the next usbhid_start() restarts the queue at
+the old tail. hid_submit_out() then reads the stale report which
+at this point has already been freed resulting in a use-after-free.
+
+Drain the output queue in usbhid_stop() along with the control queue.
+Make hid_irq_out() leave outtail alone when the queue is already empty,
+so that the completion of the URB killed right afterwards cannot move
+outtail past outhead.
+
+Fixes: a7197c2e4120 ("HID: Handle driver-specific device descriptor in core")
+Cc: stable@vger.kernel.org
+Signed-off-by: Yannick Müller <mail@ynnk.dev>
+Signed-off-by: Jiri Kosina <jkosina@suse.com>
+---
+ drivers/hid/usbhid/hid-core.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/hid/usbhid/hid-core.c b/drivers/hid/usbhid/hid-core.c
+index d7cf2b56e1..af92192fca 100644
+--- a/drivers/hid/usbhid/hid-core.c
++++ b/drivers/hid/usbhid/hid-core.c
+@@ -452,7 +452,7 @@ static void hid_irq_out(struct urb *urb)
+ 
+ 	if (unplug) {
+ 		usbhid->outtail = usbhid->outhead;
+-	} else {
++	} else if (usbhid->outhead != usbhid->outtail) {
+ 		usbhid->outtail = (usbhid->outtail + 1) & (HID_OUTPUT_FIFO_SIZE - 1);
+ 
+ 		if (usbhid->outhead != usbhid->outtail &&
+@@ -1260,6 +1260,12 @@ static void usbhid_stop(struct hid_device *hid)
+ 		usbhid->ctrltail = (usbhid->ctrltail + 1) &
+ 			(HID_CONTROL_FIFO_SIZE - 1);
+ 	}
++	while (usbhid->outtail != usbhid->outhead) {
++		kfree(usbhid->out[usbhid->outtail].raw_report);
++		usbhid->out[usbhid->outtail].raw_report = NULL;
++		usbhid->outtail = (usbhid->outtail + 1) &
++			(HID_OUTPUT_FIFO_SIZE - 1);
++	}
+ 	spin_unlock_irq(&usbhid->lock);
+ 
+ 	usb_kill_urb(usbhid->urbin);
+-- 
+2.43.0
+

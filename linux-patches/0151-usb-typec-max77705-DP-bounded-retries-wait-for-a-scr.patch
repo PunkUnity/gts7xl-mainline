@@ -1,0 +1,283 @@
+From b90b7bb53ca4151d7ed34ce88d9665bb4dfaadd7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 19:08:17 +0000
+Subject: [PATCH] usb: typec: max77705: DP: bounded retries, wait for a screen
+ at a hub
+
+The DisplayPort entry has a few ways to end up nowhere:
+
+- If sending Enter Mode fails, its timeout is not armed, after it was
+  cancelled just before. The entry stops until the next replug. A failed
+  Configure leaves only the rest of the previous timeout.
+- A hub without a screen answers the DP Status with "not connected". The
+  driver takes that for a missing answer and starts over with Discover
+  Identity every three seconds, for as long as the hub is attached. If the
+  screen is plugged into the hub during such a round, its Attention can
+  arrive in a state in which it is ignored.
+- After five rounds without an answer nothing is tried any more, except on
+  the next interrupt.
+
+Arm the timeout with every request, whether the mailbox reported an error
+or not; after an error the next try follows in one second. With a hub that
+has no screen, stay in the entered state and wait for its Attention. Start
+over at most five times quickly and ten times at an interval of 30 seconds,
+then leave it to the partner. A screen that appears at the hub gets all
+tries again.
+
+A partner that was in DisplayPort mode before the entry was started over
+may refuse to enter it a second time; go on in that case.
+---
+ drivers/usb/typec/max77705_usbc.c | 141 ++++++++++++++++++++----------
+ 1 file changed, 95 insertions(+), 46 deletions(-)
+
+diff --git a/drivers/usb/typec/max77705_usbc.c b/drivers/usb/typec/max77705_usbc.c
+index b6f991a894..3eed67cf03 100644
+--- a/drivers/usb/typec/max77705_usbc.c
++++ b/drivers/usb/typec/max77705_usbc.c
+@@ -130,6 +130,16 @@ enum max77705_ccistat {
+ 	MAX77705_CCI_3_0A,
+ };
+ 
++enum max77705_dp_state {
++	MAX77705_DP_IDLE = 0,
++	MAX77705_DP_DISCOVER,	/* Discover Identity sent */
++	MAX77705_DP_ENTER,	/* Enter Mode sent */
++	MAX77705_DP_ENTERED,	/* waiting for a connected DP Status */
++	MAX77705_DP_CONFIGURE,	/* DP Configure sent */
++	MAX77705_DP_ACTIVE,
++	MAX77705_DP_FAILED,
++};
++
+ /* SYSMsg values the driver acts on, max77705.h:376-384 */
+ #define MAX77705_SYSMSG_BOOT_WDT	0x03
+ #define MAX77705_SYSMSG_BOOT_POR	0x05
+@@ -360,15 +370,7 @@ struct max77705_usbc {
+ 	struct typec_altmode dp_alt;
+ 	enum typec_orientation orientation;
+ 	enum typec_data_role data_role;
+-	enum {
+-		MAX77705_DP_IDLE,
+-		MAX77705_DP_DISCOVER,	/* Discover Identity sent */
+-		MAX77705_DP_ENTER,	/* Enter Mode sent */
+-		MAX77705_DP_ENTERED,	/* waiting for a connected DP Status */
+-		MAX77705_DP_CONFIGURE,	/* DP Configure sent */
+-		MAX77705_DP_ACTIVE,
+-		MAX77705_DP_FAILED,
+-	} dp_state;
++	enum max77705_dp_state dp_state;
+ 	u8 dp_pins;		/* pin assignments the partner offers */
+ 	unsigned long dp_mode;	/* TYPEC_DP_STATE_C or _D */
+ 	bool dp_hpd;		/* as reported to DRM */
+@@ -376,7 +378,9 @@ struct max77705_usbc {
+ 	struct delayed_work dp_hpd_work;
+ 	struct delayed_work dp_kick_work;
+ 	u8 dp_status_sub;	/* VDM with the latest DP status, 0x10 or 0x06 */
+-	unsigned int dp_kicks;
++	unsigned int dp_kicks;	/* times the entry was started */
++	bool dp_entered;	/* Enter Mode was accepted since the attach */
++	bool dp_no_screen;	/* DP entered, but the hub has no screen */
+ };
+ 
+ static bool max77705_usbc_writeable_reg(struct device *dev, unsigned int reg)
+@@ -988,7 +992,9 @@ static void max77705_usbc_orient(struct max77705_usbc *u,
+ }
+ 
+ static void max77705_usbc_dp_reset(struct max77705_usbc *u);
+-static void max77705_usbc_dp_wait(struct max77705_usbc *u);
++static void max77705_usbc_dp_wait(struct max77705_usbc *u, unsigned int ms);
++static void max77705_usbc_dp_request(struct max77705_usbc *u, const char *name,
++				     enum max77705_dp_state state);
+ 
+ static void max77705_usbc_set_orientation(struct max77705_usbc *u,
+ 					  u8 cc_status0)
+@@ -1602,6 +1608,13 @@ static bool max77705_usbc_masks_lost(struct max77705_usbc *u)
+ 
+ /* DP alt mode (alternate.c:400-730) */
+ 
++#define MAX77705_DP_KICK_MS		1000
++#define MAX77705_DP_DISCOVER_MS		3000
++#define MAX77705_DP_KICKS		5U
++/* after those, a few more in case the partner takes its time */
++#define MAX77705_DP_SLOW_MS		30000
++#define MAX77705_DP_KICKS_MAX		15U
++
+ static bool dp_prefer_pin_c;
+ module_param(dp_prefer_pin_c, bool, 0644);
+ MODULE_PARM_DESC(dp_prefer_pin_c, "DP alt mode: prefer pin C (4 lanes, no USB3) over D");
+@@ -1729,6 +1742,8 @@ static void max77705_usbc_dp_reset(struct max77705_usbc *u)
+ 	u->dp_pins = 0;
+ 	u->dp_status_sub = 0;
+ 	u->dp_kicks = 0;
++	u->dp_entered = false;
++	u->dp_no_screen = false;
+ 	cancel_delayed_work(&u->dp_kick_work);
+ }
+ 
+@@ -1770,12 +1785,8 @@ static void max77705_usbc_dp_modes(struct max77705_usbc *u)
+ 		return max77705_usbc_dp_fail(u, "partner is not a DP sink");
+ 	u->dp_pins = DP_CAP_PIN_ASSIGN_UFP_D(vdo);
+ 
+-	cancel_delayed_work(&u->dp_kick_work);
+ 	dev_info(u->dev, "DP: mode VDO 0x%08x, pins 0x%02x\n", vdo, u->dp_pins);
+-	if (!max77705_usbc_vdm_send(u, "enter")) {
+-		u->dp_state = MAX77705_DP_ENTER;
+-		max77705_usbc_dp_wait(u);
+-	}
++	max77705_usbc_dp_request(u, "enter", MAX77705_DP_ENTER);
+ }
+ 
+ /* A DP Status reply or an Attention: pick a pin once, follow HPD after. */
+@@ -1796,9 +1807,25 @@ static void max77705_usbc_dp_status(struct max77705_usbc *u, u8 sub)
+ 		return;
+ 	}
+ 
+-	if (u->dp_state != MAX77705_DP_ENTERED || !DP_STATUS_CONNECTION(vdo))
++	if (u->dp_state != MAX77705_DP_ENTERED)
+ 		return;
+ 
++	/*
++	 * A hub without a screen: an Attention tells when there is one. Do
++	 * not start over meanwhile, except rarely in case it gets lost.
++	 */
++	if (!DP_STATUS_CONNECTION(vdo)) {
++		max77705_usbc_log(u, "DP waiting for a screen");
++		u->dp_no_screen = true;
++		mod_delayed_work(u->wq, &u->dp_kick_work,
++				 msecs_to_jiffies(MAX77705_DP_SLOW_MS));
++		return;
++	}
++	if (u->dp_no_screen) {	/* now there is one: all tries again */
++		u->dp_no_screen = false;
++		u->dp_kicks = 0;
++	}
++
+ 	/* alternate.c:552-596: D first when the partner wants USB too */
+ 	multi = (vdo & DP_STATUS_PREFER_MULTI_FUNC) && !dp_prefer_pin_c;
+ 	if (multi && (u->dp_pins & BIT(DP_PIN_ASSIGN_D)))
+@@ -1810,50 +1837,62 @@ static void max77705_usbc_dp_status(struct max77705_usbc *u, u8 sub)
+ 	else
+ 		return max77705_usbc_dp_fail(u, "no usable pin assignment");
+ 
+-	if (!max77705_usbc_vdm_send(u, u->dp_mode == TYPEC_DP_STATE_D ?
+-				    "config-d" : "config-c")) {
+-		u->dp_state = MAX77705_DP_CONFIGURE;
+-		max77705_usbc_dp_wait(u);
+-	}
++	max77705_usbc_dp_request(u, u->dp_mode == TYPEC_DP_STATE_D ?
++				 "config-d" : "config-c", MAX77705_DP_CONFIGURE);
+ }
+ 
+-#define MAX77705_DP_KICK_MS		1000
+-#define MAX77705_DP_DISCOVER_MS		3000
+-#define MAX77705_DP_KICKS		5
+-
+ /*
+  * As sink and DFP the firmware waits for the AP's Discover Identity
+  * (alternate.c:1198-1203). Not as source: a hub powered by the tablet
+  * never answers it there and the mailbox stops responding. PSRDY can lag
+  * the last interrupt of an attach, and a request sent right after the
+- * contract can go unanswered, so retry a few times.
++ * contract can go unanswered, so retry, at most MAX77705_DP_KICKS_MAX
++ * times per attach.
+  */
+ static void max77705_usbc_dp_kick(struct max77705_usbc *u)
+ {
+ 	unsigned int st;
+ 
+ 	if (u->dp_state != MAX77705_DP_IDLE || u->data_role != TYPEC_HOST ||
+-	    u->ccstat != MAX77705_CC_SINK || !u->pd_contract)
++	    u->ccstat != MAX77705_CC_SINK || !u->pd_contract ||
++	    u->dp_kicks >= MAX77705_DP_KICKS_MAX)
+ 		return;
+ 
+ 	if (!regmap_read(u->regmap, MAX77705_PD_STATUS1, &st) &&
+-	    (st & MAX77705_PD_PSRDY_STAT) && !max77705_usbc_vdm_send(u, "id")) {
+-		u->dp_state = MAX77705_DP_DISCOVER;
+-		if (u->dp_kicks++ < MAX77705_DP_KICKS)
+-			max77705_usbc_dp_wait(u);
++	    (st & MAX77705_PD_PSRDY_STAT)) {
++		u->dp_kicks++;
++		max77705_usbc_dp_request(u, "id", MAX77705_DP_DISCOVER);
+ 		return;
+ 	}
+ 
+-	if (u->dp_kicks++ < MAX77705_DP_KICKS)
+-		mod_delayed_work(u->wq, &u->dp_kick_work,
+-				 msecs_to_jiffies(MAX77705_DP_KICK_MS));
++	/* Not ready yet. Every event gets here, count only the timer's tries */
++	if (delayed_work_pending(&u->dp_kick_work))
++		return;
++	u->dp_kicks++;
++	max77705_usbc_dp_wait(u, MAX77705_DP_KICK_MS);
+ }
+ 
+-/* Every request arms a timeout; no answer in time starts over. */
+-static void max77705_usbc_dp_wait(struct max77705_usbc *u)
++/* No answer in @ms starts over, after MAX77705_DP_KICKS starts slowly. */
++static void max77705_usbc_dp_wait(struct max77705_usbc *u, unsigned int ms)
+ {
+ 	mod_delayed_work(u->wq, &u->dp_kick_work,
+-			 msecs_to_jiffies(MAX77705_DP_DISCOVER_MS));
++			 msecs_to_jiffies(u->dp_kicks <= MAX77705_DP_KICKS ?
++					  ms : MAX77705_DP_SLOW_MS));
++}
++
++/*
++ * Send the request that leads to @state and arm its timeout, also if the
++ * mailbox reports an error: the firmware may still have sent it, and if
++ * not, the timeout starts over.
++ */
++static void max77705_usbc_dp_request(struct max77705_usbc *u, const char *name,
++				     enum max77705_dp_state state)
++{
++	int ret = max77705_usbc_vdm_send(u, name);
++
++	u->dp_state = state;
++	max77705_usbc_dp_wait(u, ret ? MAX77705_DP_KICK_MS :
++				       MAX77705_DP_DISCOVER_MS);
+ }
+ 
+ static void max77705_usbc_dp_kick_work(struct work_struct *work)
+@@ -1862,9 +1901,12 @@ static void max77705_usbc_dp_kick_work(struct work_struct *work)
+ 					       struct max77705_usbc, dp_kick_work);
+ 
+ 	mutex_lock(&u->lock);
+-	if (u->dp_state > MAX77705_DP_IDLE && u->dp_state < MAX77705_DP_ACTIVE) {
+-		dev_info(u->dev, "DP: no reply in state %d, starting over\n",
+-			 u->dp_state);
++	/* Out of tries: stay, the partner can still go on by itself */
++	if (u->dp_state > MAX77705_DP_IDLE && u->dp_state < MAX77705_DP_ACTIVE &&
++	    u->dp_kicks < MAX77705_DP_KICKS_MAX) {
++		if (!u->dp_no_screen)
++			dev_info(u->dev, "DP: no reply in state %d, starting over\n",
++				 u->dp_state);
+ 		max77705_usbc_log(u, "DP no reply in state %d", u->dp_state);
+ 		u->dp_state = MAX77705_DP_IDLE;
+ 	}
+@@ -1890,11 +1932,18 @@ static void max77705_usbc_dp_event(struct max77705_usbc *u,
+ 	if ((ev->vdm & MAX77705_VDM_ENTER_MODE) &&
+ 	    u->dp_state == MAX77705_DP_ENTER &&
+ 	    !max77705_usbc_vdm_read(u, 0x04, buf)) {
+-		if (max77705_vdm_acked(buf)) {
+-			u->dp_state = MAX77705_DP_ENTERED;
+-			max77705_usbc_dp_wait(u);
+-		} else
+-			max77705_usbc_dp_fail(u, "Enter Mode refused");
++		if (!max77705_vdm_acked(buf) && !u->dp_entered)
++			return max77705_usbc_dp_fail(u, "Enter Mode refused");
++
++		u->dp_state = MAX77705_DP_ENTERED;
++		max77705_usbc_dp_wait(u, MAX77705_DP_DISCOVER_MS);
++		/*
++		 * A partner may refuse to enter a mode it is in already. No new
++		 * status follows then, go on with the last one.
++		 */
++		if (!max77705_vdm_acked(buf) && u->dp_status_sub)
++			max77705_usbc_dp_status(u, u->dp_status_sub);
++		u->dp_entered = true;
+ 	}
+ 
+ 	if (ev->pd & MAX77705_PD_DP_STATUS)
+-- 
+2.43.0
+

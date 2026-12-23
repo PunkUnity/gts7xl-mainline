@@ -1,0 +1,31 @@
+From 30a17e286b11070a6833378d5676918c6e712596 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 19:10:37 +0000
+Subject: [PATCH] usb: typec: max77705: DP: enter again after a hard reset
+
+A PD hard reset ends all alternate modes. As sink, the driver goes back to
+the state before the contract, but keeps the DisplayPort state: if it was
+active, nothing is entered again after the new contract, and the screen
+stays dark until the next replug.
+
+Reset the DisplayPort state as well. The next contract starts the entry.
+---
+ drivers/usb/typec/max77705_usbc.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/drivers/usb/typec/max77705_usbc.c b/drivers/usb/typec/max77705_usbc.c
+index 9cb6ea6618..44bbc71f4c 100644
+--- a/drivers/usb/typec/max77705_usbc.c
++++ b/drivers/usb/typec/max77705_usbc.c
+@@ -1394,6 +1394,8 @@ static void max77705_usbc_hard_reset(struct max77705_usbc *u)
+ 		u->pd_backoff_until = jiffies + msecs_to_jiffies(MAX77705_PD_BACKOFF_MS);
+ 	}
+ 
++	/* It also ends every alt mode; enter again with the next contract */
++	max77705_usbc_dp_reset(u);
+ 	max77705_usbc_restore_ilim(u);
+ 	max77705_usbc_pd_reset(u);
+ 	typec_set_pwr_opmode(u->port, max77705_usbc_opmode(u->cc_status0));
+-- 
+2.43.0
+

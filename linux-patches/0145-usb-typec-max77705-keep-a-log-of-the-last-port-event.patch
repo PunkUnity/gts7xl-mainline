@@ -1,0 +1,277 @@
+From 74d5edf5736e434b29e506bbe02d6b0ebf777ce4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 19:06:04 +0000
+Subject: [PATCH] usb: typec: max77705: keep a log of the last port events in
+ debugfs
+
+When a hub or a screen does not come up, the reason is in the order and the
+timing of a few exchanges with the CCIC firmware: which request was sent,
+how long the answer took, which interrupt and message came in between. The
+kernel log shows only parts of that, and debug messages have to be enabled
+before the plug that went wrong.
+
+Keep the last 128 lines in memory and show them in the debugfs file "log":
+interrupts with their messages, mailbox commands with result and duration,
+CC and role changes, VBUS, and the DisplayPort steps. The replies to
+Discover Identity are left out, so nothing in it identifies the partner.
+
+Reading the debugfs file "vdm" takes eight commands. Keep those out of the
+log, and stop at the first one that times out, so that looking at a stuck
+mailbox does not block the port for 24 seconds.
+---
+ drivers/usb/typec/max77705_usbc.c | 102 ++++++++++++++++++++++++++++--
+ 1 file changed, 97 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/usb/typec/max77705_usbc.c b/drivers/usb/typec/max77705_usbc.c
+index 2d03067014..3bb5d2dead 100644
+--- a/drivers/usb/typec/max77705_usbc.c
++++ b/drivers/usb/typec/max77705_usbc.c
+@@ -242,6 +242,9 @@ static const struct max77705_vdm_req max77705_vdm_reqs[] = {
+ #define MAX77705_CMD_SETTLE_MS		50
+ /* interrupt events queued between the handler and the work */
+ #define MAX77705_EV_FIFO_SIZE		16
++/* debugfs "log": lines kept, and their length */
++#define MAX77705_LOG_LINES		128
++#define MAX77705_LOG_LEN		64
+ 
+ /*
+  * Sink capabilities when the connector node has no sink-pdos: stock's
+@@ -268,6 +271,11 @@ struct max77705_usbc_ev {
+ 	u8 vdm;
+ };
+ 
++struct max77705_usbc_log_line {
++	ktime_t when;
++	char text[MAX77705_LOG_LEN];
++};
++
+ struct max77705_usbc {
+ 	struct device *dev;
+ 	struct regmap *regmap;
+@@ -331,6 +339,11 @@ struct max77705_usbc {
+ 
+ 	struct dentry *debugfs;
+ 
++	/* what the port and the firmware did last, for debugfs "log" */
++	spinlock_t log_lock;
++	struct max77705_usbc_log_line log[MAX77705_LOG_LINES];
++	unsigned int log_count;	/* lines written since probe */
++
+ 	/* DP alt mode, driven by the AP once the firmware has discovered */
+ 	struct auxiliary_device *hpd;	/* DP HPD bridge on the connector */
+ 	struct typec_switch *sw;
+@@ -370,6 +383,27 @@ static const struct regmap_config max77705_usbc_regmap_config = {
+ 	.writeable_reg = max77705_usbc_writeable_reg,
+ };
+ 
++/*
++ * Keep a line for debugfs "log". Attaches go wrong in the order and the
++ * timing of short exchanges with the firmware, which this shows without
++ * filling the kernel log. Nothing that identifies the partner goes in here.
++ */
++static __printf(2, 3) void max77705_usbc_log(struct max77705_usbc *u,
++					     const char *fmt, ...)
++{
++	struct max77705_usbc_log_line *line;
++	unsigned long flags;
++	va_list args;
++
++	spin_lock_irqsave(&u->log_lock, flags);
++	line = &u->log[u->log_count++ % MAX77705_LOG_LINES];
++	line->when = ktime_get();
++	va_start(args, fmt);
++	vscnprintf(line->text, sizeof(line->text), fmt, args);
++	va_end(args);
++	spin_unlock_irqrestore(&u->log_lock, flags);
++}
++
+ static bool max77705_pps_apdo(u32 pdo)
+ {
+ 	return pdo_type(pdo) == PDO_TYPE_APDO && pdo_apdo_type(pdo) == APDO_TYPE_PPS;
+@@ -491,9 +525,9 @@ static int max77705_usbc_wait_cmd(struct max77705_usbc *u)
+  * 0x21, start it by writing 0x41 unless the data filled the window, wait
+  * for APCmdRes, then read the opcode echo at 0x51 and the response after it.
+  */
+-static int max77705_usbc_cmd(struct max77705_usbc *u, u8 op,
+-			     const u8 *wdata, size_t wlen,
+-			     u8 *rdata, size_t rlen)
++static int max77705_usbc_do_cmd(struct max77705_usbc *u, u8 op,
++				const u8 *wdata, size_t wlen,
++				u8 *rdata, size_t rlen)
+ {
+ 	u8 buf[1 + MAX77705_OPCODE_DATA_LEN];
+ 	int ret;
+@@ -555,6 +589,20 @@ static int max77705_usbc_cmd(struct max77705_usbc *u, u8 op,
+ 	return 0;
+ }
+ 
++static int max77705_usbc_cmd(struct max77705_usbc *u, u8 op,
++			     const u8 *wdata, size_t wlen,
++			     u8 *rdata, size_t rlen)
++{
++	ktime_t start = ktime_get();
++	int ret;
++
++	ret = max77705_usbc_do_cmd(u, op, wdata, wlen, rdata, rlen);
++	max77705_usbc_log(u, "cmd %02x %*ph: %d, %lld ms", op,
++			  (int)min_t(size_t, wlen, 9), wdata, ret,
++			  ktime_ms_delta(ktime_get(), start));
++	return ret;
++}
++
+ static int max77705_usbc_cmd_byte(struct max77705_usbc *u, u8 op, u8 data)
+ {
+ 	return max77705_usbc_cmd(u, op, &data, 1, NULL, 0);
+@@ -638,6 +686,7 @@ static void max77705_usbc_vbus_log(struct max77705_usbc *u, const char *what)
+ 	regmap_read(u->regmap, MAX77705_BC_STATUS, &bc);
+ 	dev_info(u->dev, "VBUS %s (CC_STATUS0 0x%02x, BC_STATUS 0x%02x)\n",
+ 		 what, cc, bc);
++	max77705_usbc_log(u, "VBUS %s", what);
+ }
+ 
+ static int max77705_usbc_vbus_set(struct max77705_usbc *u, bool on,
+@@ -808,6 +857,7 @@ static void max77705_usbc_set_data_role(struct max77705_usbc *u,
+ 				 USB_ROLE_HOST : USB_ROLE_DEVICE);
+ 	typec_set_data_role(u->port, role);
+ 	u->data_role = role;
++	max77705_usbc_log(u, "data role %s", role == TYPEC_HOST ? "host" : "device");
+ }
+ 
+ static void max77705_usbc_register_partner(struct max77705_usbc *u,
+@@ -950,6 +1000,7 @@ static void max77705_usbc_update_cc(struct max77705_usbc *u, u8 cc_status0)
+ 	if (ccstat == MAX77705_CC_NONE) {
+ 		if (old != MAX77705_CC_NONE) {
+ 			dev_dbg(u->dev, "detached\n");
++			max77705_usbc_log(u, "detached");
+ 			max77705_usbc_detach(u);
+ 		}
+ 		return;
+@@ -966,6 +1017,7 @@ static void max77705_usbc_update_cc(struct max77705_usbc *u, u8 cc_status0)
+ 	}
+ 
+ 	dev_dbg(u->dev, "ccstat %d -> %d\n", old, ccstat);
++	max77705_usbc_log(u, "ccstat %d -> %d (CC_STATUS0 %02x)", old, ccstat, cc_status0);
+ 	u->ccstat = ccstat;
+ 
+ 	/* A power role swap renegotiates; any alt mode in flight is lost */
+@@ -1511,6 +1563,10 @@ static int max77705_usbc_vdm_read(struct max77705_usbc *u, u8 sub,
+ 		ret = -EIO;
+ 	if (ret)
+ 		dev_warn(u->dev, "DP: reading VDM 0x%02x failed (%d)\n", sub, ret);
++	else
++		max77705_usbc_log(u, "VDM %02x: header %08x VDO %08x", sub,
++				  get_unaligned_le32(&buf[MAX77705_VDM_HDR]),
++				  get_unaligned_le32(&buf[MAX77705_VDM_VDO(0)]));
+ 	return ret;
+ }
+ 
+@@ -1534,6 +1590,7 @@ static void max77705_usbc_dp_hpd_report(struct max77705_usbc *u, bool hpd)
+ 		return;
+ 	u->dp_hpd = hpd;
+ 	dev_info(u->dev, "DP: HPD %s\n", hpd ? "high" : "low");
++	max77705_usbc_log(u, "HPD %s reported", hpd ? "high" : "low");
+ 	drm_aux_hpd_bridge_notify(&u->hpd->dev, hpd ? connector_status_connected :
+ 						     connector_status_disconnected);
+ }
+@@ -1596,6 +1653,7 @@ static void max77705_usbc_dp_reset(struct max77705_usbc *u)
+ static void max77705_usbc_dp_fail(struct max77705_usbc *u, const char *why)
+ {
+ 	dev_info(u->dev, "DP: %s\n", why);
++	max77705_usbc_log(u, "DP failed: %s", why);
+ 	u->dp_state = MAX77705_DP_FAILED;
+ }
+ 
+@@ -1724,6 +1782,7 @@ static void max77705_usbc_dp_kick_work(struct work_struct *work)
+ 	if (u->dp_state > MAX77705_DP_IDLE && u->dp_state < MAX77705_DP_ACTIVE) {
+ 		dev_info(u->dev, "DP: no reply in state %d, starting over\n",
+ 			 u->dp_state);
++		max77705_usbc_log(u, "DP no reply in state %d", u->dp_state);
+ 		u->dp_state = MAX77705_DP_IDLE;
+ 	}
+ 	if (u->hpd && u->partner && !u->halted)
+@@ -1765,6 +1824,7 @@ static void max77705_usbc_dp_event(struct max77705_usbc *u,
+ 			return max77705_usbc_dp_fail(u, "DP Configure refused");
+ 		u->dp_state = MAX77705_DP_ACTIVE;
+ 		cancel_delayed_work(&u->dp_kick_work);
++		max77705_usbc_log(u, "DP active");
+ 		dev_info(u->dev, "DP: pin %c, %s\n",
+ 			 u->dp_mode == TYPEC_DP_STATE_D ? 'D' : 'C',
+ 			 u->orientation == TYPEC_ORIENTATION_REVERSE ? "CC2" : "CC1");
+@@ -1928,6 +1988,9 @@ static irqreturn_t max77705_usbc_irq(int irq, void *data)
+ 	    !regmap_read(u->regmap, MAX77705_PD_STATUS0, &val))
+ 		ev.pdmsg = val;
+ 
++	max77705_usbc_log(u, "irq uic %02x cc %02x pd %02x vdm %02x sysmsg %02x pdmsg %02x",
++			  ints[0], ints[1], ev.pd, ev.vdm, ev.sysmsg, ev.pdmsg);
++
+ 	spin_lock_irqsave(&u->ev_lock, flags);
+ 	if (!kfifo_put(&u->ev_fifo, ev)) {
+ 		u->ev_overflow = true;
+@@ -2058,19 +2121,46 @@ static int max77705_usbc_vdm_show(struct seq_file *s, void *unused)
+ 		u8 sub = subs[i].sub;
+ 
+ 		mutex_lock(&u->lock);
++		/* not through max77705_usbc_cmd(), to keep it out of the log */
+ 		ret = u->halted ? -EBUSY :
+-		      max77705_usbc_cmd(u, MAX77705_OP_GET_VDM_RESP, &sub, 1,
+-					buf, sizeof(buf));
++		      max77705_usbc_do_cmd(u, MAX77705_OP_GET_VDM_RESP, &sub, 1,
++					   buf, sizeof(buf));
+ 		mutex_unlock(&u->lock);
+ 		if (ret)
+ 			seq_printf(s, "%s: error %d\n", subs[i].name, ret);
+ 		else
+ 			seq_printf(s, "%s: %*ph\n", subs[i].name, (int)sizeof(buf), buf);
++		/* The mailbox is stuck, do not block the port any longer */
++		if (ret == -ETIMEDOUT)
++			break;
+ 	}
+ 	return 0;
+ }
+ DEFINE_SHOW_ATTRIBUTE(max77705_usbc_vdm);
+ 
++/* The last lines of max77705_usbc_log(), oldest first */
++static int max77705_usbc_log_show(struct seq_file *s, void *unused)
++{
++	struct max77705_usbc *u = s->private;
++	struct max77705_usbc_log_line line;
++	unsigned int i, end;
++
++	end = READ_ONCE(u->log_count);
++	for (i = end - min(end, MAX77705_LOG_LINES); i != end; i++) {
++		struct timespec64 ts;
++
++		spin_lock_irq(&u->log_lock);
++		line = u->log[i % MAX77705_LOG_LINES];
++		spin_unlock_irq(&u->log_lock);
++
++		ts = ktime_to_timespec64(line.when);
++		seq_printf(s, "[%5lld.%03ld] %s\n", (s64)ts.tv_sec,
++			   ts.tv_nsec / NSEC_PER_MSEC, line.text);
++	}
++	return 0;
++}
++DEFINE_SHOW_ATTRIBUTE(max77705_usbc_log);
++
+ static void max77705_usbc_teardown(void *data)
+ {
+ 	struct max77705_usbc *u = data;
+@@ -2311,6 +2401,7 @@ static int max77705_usbc_probe(struct i2c_client *client)
+ 	u->dev = dev;
+ 	mutex_init(&u->lock);
+ 	spin_lock_init(&u->ev_lock);
++	spin_lock_init(&u->log_lock);
+ 	init_completion(&u->cmd_done);
+ 	INIT_WORK(&u->work, max77705_usbc_work);
+ 	INIT_DELAYED_WORK(&u->pd_retry_work, max77705_usbc_pd_retry_work);
+@@ -2477,6 +2568,7 @@ static int max77705_usbc_probe(struct i2c_client *client)
+ 	queue_work(u->wq, &u->work);
+ 
+ 	u->debugfs = debugfs_create_dir(dev_name(dev), NULL);
++	debugfs_create_file("log", 0400, u->debugfs, u, &max77705_usbc_log_fops);
+ 	debugfs_create_file("vdm", 0400, u->debugfs, u, &max77705_usbc_vdm_fops);
+ 	debugfs_create_file("pdos", 0400, u->debugfs, u, &max77705_usbc_pdos_fops);
+ 	debugfs_create_file("pps", 0200, u->debugfs, u, &max77705_usbc_pps_fops);
+-- 
+2.43.0
+

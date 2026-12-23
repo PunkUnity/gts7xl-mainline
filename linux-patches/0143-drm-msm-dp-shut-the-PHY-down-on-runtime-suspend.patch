@@ -1,0 +1,45 @@
+From f59da42c38f1d31c2f982afdd625f945e6793e5c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 19:03:49 +0000
+Subject: [PATCH] drm/msm/dp: shut the PHY down on runtime suspend
+
+The PHY of an external DisplayPort is initialized when a sink is plugged,
+but it is only shut down when a stream is stopped, or on unplug if the
+sink count was zero. After a failed link training, or if the cable is
+pulled before a mode was set, nobody does it: ->phy_initialized stays set,
+msm_dp_display_host_phy_init() does nothing for the next sink, and its AUX
+channel and link run on a PHY without a reset.
+
+The controller is only suspended with no sink plugged and no stream
+running, so shut the PHY down there, as it is done for eDP already. The
+call does nothing if the PHY is not initialized.
+---
+ drivers/gpu/drm/msm/dp/dp_display.c | 11 ++++++++---
+ 1 file changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index d3316d2766..3249b51c17 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -1385,10 +1385,15 @@ static int msm_dp_pm_runtime_suspend(struct device *dev)
+ 
+ 	disable_irq(dp->irq);
+ 
+-	if (dp->msm_dp_display.is_edp) {
+-		msm_dp_display_host_phy_exit(dp);
++	/*
++	 * The PHY can still be initialized here without a user, for example
++	 * after a failed link training or if a screen was unplugged before it
++	 * was ever enabled. Shut it down, so that the next screen starts with
++	 * a PHY that was reset.
++	 */
++	msm_dp_display_host_phy_exit(dp);
++	if (dp->msm_dp_display.is_edp)
+ 		msm_dp_aux_hpd_disable(dp->aux);
+-	}
+ 	msm_dp_display_host_deinit(dp);
+ 
+ 	return 0;
+-- 
+2.43.0
+

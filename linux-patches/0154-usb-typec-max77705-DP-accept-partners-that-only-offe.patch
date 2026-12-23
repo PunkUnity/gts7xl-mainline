@@ -1,0 +1,93 @@
+From 34f131604cf98e771adec68cdceda059e2cabb9a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 19:09:06 +0000
+Subject: [PATCH] usb: typec: max77705: DP: accept partners that only offer pin
+ E
+
+A plain USB-C to DisplayPort cable may offer only pin assignment E, the one
+meant for a DisplayPort plug at the far end. The driver gives up on these
+with "no usable pin assignment", although the redriver, the PHY and the
+vendor driver handle E exactly like C.
+
+Configure E if the partner offers neither C nor D. The request is that of
+the vendor driver (alternate.c), with its pin value 0x10. Nothing changes
+for partners that offer C or D.
+---
+ drivers/usb/typec/max77705_usbc.c | 26 ++++++++++++++++++--------
+ 1 file changed, 18 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/usb/typec/max77705_usbc.c b/drivers/usb/typec/max77705_usbc.c
+index e577bb4b46..9cb6ea6618 100644
+--- a/drivers/usb/typec/max77705_usbc.c
++++ b/drivers/usb/typec/max77705_usbc.c
+@@ -199,9 +199,10 @@ static const struct max77705_vdm_req max77705_vdm_reqs[] = {
+ 	{ "id",       5, { 0x09, 0x01, 0x80, 0x00, 0xff } },
+ 	/* SVID 0xff01, object position 1, Enter Mode */
+ 	{ "enter",    5, { 0x09, 0x04, 0x81, 0x01, 0xff } },
+-	/* DP Configure: UFP_U as UFP_D, DP v1.3 signaling, pin C or D */
++	/* DP Configure: UFP_U as UFP_D, DP v1.3 signaling, pin C, D or E */
+ 	{ "config-c", 9, { 0x0a, 0x11, 0x81, 0x01, 0xff, 0x06, 0x04, 0x00, 0x00 } },
+ 	{ "config-d", 9, { 0x0a, 0x11, 0x81, 0x01, 0xff, 0x06, 0x08, 0x00, 0x00 } },
++	{ "config-e", 9, { 0x0a, 0x11, 0x81, 0x01, 0xff, 0x06, 0x10, 0x00, 0x00 } },
+ };
+ 
+ /* FACTORY_TEST data: firmware-driven VBUS off, usbc.c:251-262 */
+@@ -373,7 +374,7 @@ struct max77705_usbc {
+ 	enum typec_data_role data_role;
+ 	enum max77705_dp_state dp_state;
+ 	u8 dp_pins;		/* pin assignments the partner offers */
+-	unsigned long dp_mode;	/* TYPEC_DP_STATE_C or _D */
++	unsigned long dp_mode;	/* TYPEC_DP_STATE_C, _D or _E */
+ 	bool dp_hpd;		/* as reported to DRM */
+ 	bool dp_hpd_want;	/* as the partner last said */
+ 	struct delayed_work dp_hpd_work;
+@@ -1813,6 +1814,7 @@ static void max77705_usbc_dp_modes(struct max77705_usbc *u)
+ static void max77705_usbc_dp_status(struct max77705_usbc *u, u8 sub)
+ {
+ 	u8 buf[MAX77705_VDM_RESP_LEN];
++	const char *config;
+ 	bool multi;
+ 	u32 vdo;
+ 
+@@ -1848,17 +1850,24 @@ static void max77705_usbc_dp_status(struct max77705_usbc *u, u8 sub)
+ 
+ 	/* alternate.c:552-596: D first when the partner wants USB too */
+ 	multi = (vdo & DP_STATUS_PREFER_MULTI_FUNC) && !dp_prefer_pin_c;
+-	if (multi && (u->dp_pins & BIT(DP_PIN_ASSIGN_D)))
++	if (multi && (u->dp_pins & BIT(DP_PIN_ASSIGN_D))) {
+ 		u->dp_mode = TYPEC_DP_STATE_D;
+-	else if (u->dp_pins & BIT(DP_PIN_ASSIGN_C))
++		config = "config-d";
++	} else if (u->dp_pins & BIT(DP_PIN_ASSIGN_C)) {
+ 		u->dp_mode = TYPEC_DP_STATE_C;
+-	else if (u->dp_pins & BIT(DP_PIN_ASSIGN_D))
++		config = "config-c";
++	} else if (u->dp_pins & BIT(DP_PIN_ASSIGN_D)) {
+ 		u->dp_mode = TYPEC_DP_STATE_D;
+-	else
++		config = "config-d";
++	} else if (u->dp_pins & BIT(DP_PIN_ASSIGN_E)) {
++		/* a plain USB-C to DisplayPort cable */
++		u->dp_mode = TYPEC_DP_STATE_E;
++		config = "config-e";
++	} else {
+ 		return max77705_usbc_dp_fail(u, "no usable pin assignment");
++	}
+ 
+-	max77705_usbc_dp_request(u, u->dp_mode == TYPEC_DP_STATE_D ?
+-				 "config-d" : "config-c", MAX77705_DP_CONFIGURE);
++	max77705_usbc_dp_request(u, config, MAX77705_DP_CONFIGURE);
+ }
+ 
+ /*
+@@ -2008,6 +2017,7 @@ static void max77705_usbc_dp_event(struct max77705_usbc *u,
+ 		cancel_delayed_work(&u->dp_kick_work);
+ 		max77705_usbc_log(u, "DP active");
+ 		dev_info(u->dev, "DP: pin %c, %s\n",
++			 u->dp_mode == TYPEC_DP_STATE_E ? 'E' :
+ 			 u->dp_mode == TYPEC_DP_STATE_D ? 'D' : 'C',
+ 			 u->orientation == TYPEC_ORIENTATION_REVERSE ? "CC2" : "CC1");
+ 		max77705_usbc_dp_mux(u, u->dp_mode, true);
+-- 
+2.43.0
+

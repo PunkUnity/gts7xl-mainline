@@ -1,0 +1,154 @@
+From 18eff98a9af2aa3a70cb383f01f4c429dc4e7bcd Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 19:38:09 +0000
+Subject: [PATCH] usb: typec: max77705: DP: go on if the partner refuses to
+ enter again
+
+A hub keeps its power from its own charger, so it can still be in DP mode
+when the tablet was restarted, or after a power role swap. The driver knows
+nothing of that, sends Enter Mode, and if the hub refuses to enter a mode
+it is in already, it gives up until the next replug.
+
+Send DP Configure then. It is the next step anyway, and a partner that is
+in the mode accepts it. If the partner refuses that as well, it was not in
+the mode: start over every 30 seconds, within the limit of tries per
+attach.
+---
+ drivers/usb/typec/max77705_usbc.c | 87 ++++++++++++++++++-------------
+ 1 file changed, 52 insertions(+), 35 deletions(-)
+
+diff --git a/drivers/usb/typec/max77705_usbc.c b/drivers/usb/typec/max77705_usbc.c
+index 4e917a12fc..830473ad1b 100644
+--- a/drivers/usb/typec/max77705_usbc.c
++++ b/drivers/usb/typec/max77705_usbc.c
+@@ -1820,12 +1820,35 @@ static void max77705_usbc_dp_modes(struct max77705_usbc *u)
+ 	max77705_usbc_dp_request(u, "enter", MAX77705_DP_ENTER);
+ }
+ 
++/* alternate.c:552-596: D first when the partner wants USB too */
++static void max77705_usbc_dp_configure(struct max77705_usbc *u, bool multi)
++{
++	const char *config;
++
++	if (multi && !dp_prefer_pin_c && (u->dp_pins & BIT(DP_PIN_ASSIGN_D))) {
++		u->dp_mode = TYPEC_DP_STATE_D;
++		config = "config-d";
++	} else if (u->dp_pins & BIT(DP_PIN_ASSIGN_C)) {
++		u->dp_mode = TYPEC_DP_STATE_C;
++		config = "config-c";
++	} else if (u->dp_pins & BIT(DP_PIN_ASSIGN_D)) {
++		u->dp_mode = TYPEC_DP_STATE_D;
++		config = "config-d";
++	} else if (u->dp_pins & BIT(DP_PIN_ASSIGN_E)) {
++		/* a plain USB-C to DisplayPort cable */
++		u->dp_mode = TYPEC_DP_STATE_E;
++		config = "config-e";
++	} else {
++		return max77705_usbc_dp_fail(u, "no usable pin assignment");
++	}
++
++	max77705_usbc_dp_request(u, config, MAX77705_DP_CONFIGURE);
++}
++
+ /* A DP Status reply or an Attention: pick a pin once, follow HPD after. */
+ static void max77705_usbc_dp_status(struct max77705_usbc *u, u8 sub)
+ {
+ 	u8 buf[MAX77705_VDM_RESP_LEN];
+-	const char *config;
+-	bool multi;
+ 	u32 vdo;
+ 
+ 	if (max77705_usbc_vdm_read(u, sub, buf))
+@@ -1858,26 +1881,7 @@ static void max77705_usbc_dp_status(struct max77705_usbc *u, u8 sub)
+ 		u->dp_kicks = 0;
+ 	}
+ 
+-	/* alternate.c:552-596: D first when the partner wants USB too */
+-	multi = (vdo & DP_STATUS_PREFER_MULTI_FUNC) && !dp_prefer_pin_c;
+-	if (multi && (u->dp_pins & BIT(DP_PIN_ASSIGN_D))) {
+-		u->dp_mode = TYPEC_DP_STATE_D;
+-		config = "config-d";
+-	} else if (u->dp_pins & BIT(DP_PIN_ASSIGN_C)) {
+-		u->dp_mode = TYPEC_DP_STATE_C;
+-		config = "config-c";
+-	} else if (u->dp_pins & BIT(DP_PIN_ASSIGN_D)) {
+-		u->dp_mode = TYPEC_DP_STATE_D;
+-		config = "config-d";
+-	} else if (u->dp_pins & BIT(DP_PIN_ASSIGN_E)) {
+-		/* a plain USB-C to DisplayPort cable */
+-		u->dp_mode = TYPEC_DP_STATE_E;
+-		config = "config-e";
+-	} else {
+-		return max77705_usbc_dp_fail(u, "no usable pin assignment");
+-	}
+-
+-	max77705_usbc_dp_request(u, config, MAX77705_DP_CONFIGURE);
++	max77705_usbc_dp_configure(u, vdo & DP_STATUS_PREFER_MULTI_FUNC);
+ }
+ 
+ /*
+@@ -2001,18 +2005,23 @@ static void max77705_usbc_dp_event(struct max77705_usbc *u,
+ 	if ((ev->vdm & MAX77705_VDM_ENTER_MODE) &&
+ 	    u->dp_state == MAX77705_DP_ENTER &&
+ 	    !max77705_usbc_vdm_read(u, 0x04, buf)) {
+-		if (!max77705_vdm_acked(buf) && !u->dp_entered)
+-			return max77705_usbc_dp_fail(u, "Enter Mode refused");
+-
+ 		u->dp_state = MAX77705_DP_ENTERED;
+ 		max77705_usbc_dp_wait(u, MAX77705_DP_DISCOVER_MS);
+-		/*
+-		 * A partner may refuse to enter a mode it is in already. No new
+-		 * status follows then, go on with the last one.
+-		 */
+-		if (!max77705_vdm_acked(buf) && u->dp_status_sub)
+-			max77705_usbc_dp_status(u, u->dp_status_sub);
+-		u->dp_entered = true;
++		if (max77705_vdm_acked(buf)) {
++			u->dp_entered = true;
++		} else {
++			/*
++			 * A partner may refuse to enter a mode it is in
++			 * already, from before a restart of the tablet or a
++			 * power role swap. No status follows then: go on with
++			 * the last one, or without.
++			 */
++			max77705_usbc_log(u, "Enter Mode refused");
++			if (u->dp_status_sub)
++				max77705_usbc_dp_status(u, u->dp_status_sub);
++			else
++				max77705_usbc_dp_configure(u, true);
++		}
+ 	}
+ 
+ 	if (ev->pd & MAX77705_PD_DP_STATUS)
+@@ -2021,8 +2030,15 @@ static void max77705_usbc_dp_event(struct max77705_usbc *u,
+ 	if ((ev->pd & MAX77705_PD_DP_CONFIGURE) &&
+ 	    u->dp_state == MAX77705_DP_CONFIGURE &&
+ 	    !max77705_usbc_vdm_read(u, 0x11, buf)) {
+-		if (!max77705_vdm_acked(buf))
+-			return max77705_usbc_dp_fail(u, "DP Configure refused");
++		if (!max77705_vdm_acked(buf)) {
++			if (u->dp_entered)
++				return max77705_usbc_dp_fail(u, "DP Configure refused");
++			/* It was not in the mode; ask again now and then */
++			dev_info(u->dev, "DP: Enter Mode refused\n");
++			mod_delayed_work(u->wq, &u->dp_kick_work,
++					 msecs_to_jiffies(MAX77705_DP_SLOW_MS));
++			return;
++		}
+ 		u->dp_state = MAX77705_DP_ACTIVE;
+ 		cancel_delayed_work(&u->dp_kick_work);
+ 		max77705_usbc_log(u, "DP active");
+@@ -2035,7 +2051,8 @@ static void max77705_usbc_dp_event(struct max77705_usbc *u,
+ 		 * HPD follows in an Attention, or came already while Configure
+ 		 * was on its way.
+ 		 */
+-		max77705_usbc_dp_status(u, u->dp_status_sub);
++		if (u->dp_status_sub)
++			max77705_usbc_dp_status(u, u->dp_status_sub);
+ 	}
+ 
+ 	if (ev->pd & MAX77705_PD_DP_ATTENTION)
+-- 
+2.43.0
+

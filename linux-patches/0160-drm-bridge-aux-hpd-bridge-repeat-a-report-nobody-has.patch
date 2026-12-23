@@ -1,0 +1,168 @@
+From 7ec9b318365ec489d82c7157ebd5897fa8d6f1b8 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 19:38:27 +0000
+Subject: [PATCH] drm/bridge: aux-hpd-bridge: repeat a report nobody has heard
+
+drm_bridge_hpd_notify() does nothing as long as hot plug detection is not
+enabled for the bridge. The Type-C driver behind this bridge only reports
+changes and cannot tell that one got lost. If a screen is found before the
+DRM device has set up its connector, or a screen is plugged or unplugged
+while the display is suspended, the connector keeps the old state until the
+next change: a screen that was there at boot stays dark.
+
+Remember the last status and report it again when hot plug detection is
+enabled, but only if it has been reported while it was not.
+---
+ drivers/gpu/drm/bridge/aux-hpd-bridge.c | 80 ++++++++++++++++++++++++-
+ 1 file changed, 79 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/bridge/aux-hpd-bridge.c b/drivers/gpu/drm/bridge/aux-hpd-bridge.c
+index a2e525aa57..3caad3a71b 100644
+--- a/drivers/gpu/drm/bridge/aux-hpd-bridge.c
++++ b/drivers/gpu/drm/bridge/aux-hpd-bridge.c
+@@ -5,9 +5,14 @@
+  * Author: Dmitry Baryshkov <dmitry.baryshkov@linaro.org>
+  */
+ #include <linux/auxiliary_bus.h>
++#include <linux/cleanup.h>
++#include <linux/devm-helpers.h>
+ #include <linux/export.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/of.h>
++#include <linux/spinlock.h>
++#include <linux/workqueue.h>
+ 
+ #include <drm/drm_atomic_helper.h>
+ #include <drm/drm_bridge.h>
+@@ -18,6 +23,15 @@ static DEFINE_IDA(drm_aux_hpd_bridge_ida);
+ struct drm_aux_hpd_bridge_data {
+ 	struct drm_bridge bridge;
+ 	struct device *dev;
++
++	struct work_struct replay_work;
++	/* keeps reports in order, protects status */
++	struct mutex notify_lock;
++	enum drm_connector_status status;
++	/* protects the flags below */
++	spinlock_t lock;
++	bool enabled;	/* somebody listens to hot plug events */
++	bool missed;	/* the last report may not have reached anybody */
+ };
+ 
+ static void drm_aux_hpd_bridge_release(struct device *dev)
+@@ -136,6 +150,29 @@ struct device *drm_dp_hpd_bridge_register(struct device *parent, struct device_n
+ }
+ EXPORT_SYMBOL_GPL(drm_dp_hpd_bridge_register);
+ 
++static void drm_aux_hpd_bridge_report(struct drm_aux_hpd_bridge_data *data)
++{
++	lockdep_assert_held(&data->notify_lock);
++
++	scoped_guard(spinlock, &data->lock)
++		data->missed = true;
++
++	drm_bridge_hpd_notify(&data->bridge, data->status);
++
++	scoped_guard(spinlock, &data->lock)
++		if (data->enabled)
++			data->missed = false;
++}
++
++static void drm_aux_hpd_bridge_replay_work(struct work_struct *work)
++{
++	struct drm_aux_hpd_bridge_data *data =
++		container_of(work, struct drm_aux_hpd_bridge_data, replay_work);
++
++	guard(mutex)(&data->notify_lock);
++	drm_aux_hpd_bridge_report(data);
++}
++
+ /**
+  * drm_aux_hpd_bridge_notify - notify hot plug detection events
+  * @dev: device created for the HPD bridge
+@@ -143,6 +180,8 @@ EXPORT_SYMBOL_GPL(drm_dp_hpd_bridge_register);
+  *
+  * A wrapper around drm_bridge_hpd_notify() that is used to report hot plug
+  * detection events for bridges created via drm_dp_hpd_bridge_register().
++ * A status that is reported while hot plug detection is disabled is reported
++ * again once it gets enabled.
+  *
+  * This function shall be called in a context that can sleep.
+  */
+@@ -154,7 +193,9 @@ void drm_aux_hpd_bridge_notify(struct device *dev, enum drm_connector_status sta
+ 	if (!data)
+ 		return;
+ 
+-	drm_bridge_hpd_notify(&data->bridge, status);
++	guard(mutex)(&data->notify_lock);
++	data->status = status;
++	drm_aux_hpd_bridge_report(data);
+ }
+ EXPORT_SYMBOL_GPL(drm_aux_hpd_bridge_notify);
+ 
+@@ -165,17 +206,45 @@ static int drm_aux_hpd_bridge_attach(struct drm_bridge *bridge,
+ 	return flags & DRM_BRIDGE_ATTACH_NO_CONNECTOR ? 0 : -EINVAL;
+ }
+ 
++/*
++ * The reports are events, and nobody asks the reporting driver for the state.
++ * Deliver what came before the connector was set up or while it was
++ * suspended. From a work, as the caller can hold locks a hot plug event needs.
++ */
++static void drm_aux_hpd_bridge_hpd_enable(struct drm_bridge *bridge)
++{
++	struct drm_aux_hpd_bridge_data *data =
++		container_of(bridge, struct drm_aux_hpd_bridge_data, bridge);
++
++	guard(spinlock)(&data->lock);
++	data->enabled = true;
++	if (data->missed)
++		schedule_work(&data->replay_work);
++}
++
++static void drm_aux_hpd_bridge_hpd_disable(struct drm_bridge *bridge)
++{
++	struct drm_aux_hpd_bridge_data *data =
++		container_of(bridge, struct drm_aux_hpd_bridge_data, bridge);
++
++	guard(spinlock)(&data->lock);
++	data->enabled = false;
++}
++
+ static const struct drm_bridge_funcs drm_aux_hpd_bridge_funcs = {
+ 	.atomic_create_state = drm_atomic_helper_bridge_create_state,
+ 	.atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
+ 	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
+ 	.attach	= drm_aux_hpd_bridge_attach,
++	.hpd_enable = drm_aux_hpd_bridge_hpd_enable,
++	.hpd_disable = drm_aux_hpd_bridge_hpd_disable,
+ };
+ 
+ static int drm_aux_hpd_bridge_probe(struct auxiliary_device *auxdev,
+ 				    const struct auxiliary_device_id *id)
+ {
+ 	struct drm_aux_hpd_bridge_data *data;
++	int ret;
+ 
+ 	data = devm_drm_bridge_alloc(&auxdev->dev,
+ 				     struct drm_aux_hpd_bridge_data, bridge,
+@@ -188,6 +257,15 @@ static int drm_aux_hpd_bridge_probe(struct auxiliary_device *auxdev,
+ 	data->bridge.ops = DRM_BRIDGE_OP_HPD;
+ 	data->bridge.type = id->driver_data;
+ 
++	spin_lock_init(&data->lock);
++	ret = devm_mutex_init(data->dev, &data->notify_lock);
++	if (ret)
++		return ret;
++	ret = devm_work_autocancel(data->dev, &data->replay_work,
++				   drm_aux_hpd_bridge_replay_work);
++	if (ret)
++		return ret;
++
+ 	/* passthrough data, allow everything */
+ 	data->bridge.interlace_allowed = true;
+ 	data->bridge.ycbcr_420_allowed = true;
+-- 
+2.43.0
+

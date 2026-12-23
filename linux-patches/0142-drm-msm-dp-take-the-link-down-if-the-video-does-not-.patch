@@ -1,0 +1,126 @@
+From b56f040dc554839cb64deb0741daaef77f2f34ba Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 19:37:10 +0000
+Subject: [PATCH] drm/msm/dp: take the link down if the video does not start
+
+If the link trains, but the video on it does not start, because the pixel
+clock cannot be set or the controller never gets ready, ->power_on stays
+false. msm_dp_display_unprepare() takes this for a failed link training and
+skips the shutdown, but only a failed training has cleaned up after itself.
+The pixel clock and the link clocks stay on and the PHY stays powered.
+
+phy_power_on() only counts then: the PHY driver is not called again, so
+once the PHY went through phy_exit() and phy_init(), its DisplayPort part
+is never powered on again and every later screen stays dark until a reboot.
+
+Decide by the state of the link clocks instead, which are on exactly as
+long as the PHY is powered, and switch off the pixel clock as well. Keep
+that true if the link clocks fail to start: power the PHY off again, and
+do not take down in msm_dp_ctrl_on_link() what is off already.
+
+Found by reading the code; not seen on hardware yet.
+---
+ drivers/gpu/drm/msm/dp/dp_ctrl.c    | 23 +++++++++++++++++++----
+ drivers/gpu/drm/msm/dp/dp_ctrl.h    |  1 +
+ drivers/gpu/drm/msm/dp/dp_display.c | 10 ++++++++--
+ 3 files changed, 28 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_ctrl.c b/drivers/gpu/drm/msm/dp/dp_ctrl.c
+index 90a17720b0..5a0fefe31d 100644
+--- a/drivers/gpu/drm/msm/dp/dp_ctrl.c
++++ b/drivers/gpu/drm/msm/dp/dp_ctrl.c
+@@ -1892,8 +1892,11 @@ static int msm_dp_ctrl_enable_mainlink_clocks(struct msm_dp_ctrl_private *ctrl,
+ 
+ 	dev_pm_opp_set_rate(ctrl->dev, ctrl->link->link_params.rate * 1000);
+ 	ret = msm_dp_ctrl_link_clk_enable(&ctrl->msm_dp_ctrl);
+-	if (ret)
++	if (ret) {
+ 		DRM_ERROR("Unable to start link clocks. ret=%d\n", ret);
++		/* The PHY is powered exactly as long as the link clocks are on */
++		phy_power_off(phy);
++	}
+ 
+ 	drm_dbg_dp(ctrl->drm_dev, "link rate=%d\n", ctrl->link->link_params.rate);
+ 
+@@ -2513,11 +2516,14 @@ int msm_dp_ctrl_on_link(struct msm_dp_ctrl *msm_dp_ctrl,
+ 	} else  {
+ 		/*
+ 		 * link training failed
+-		 * end txing train pattern here
++		 * end txing train pattern here, unless the link clocks could
++		 * not be started again: everything is off already then
+ 		 */
+-		msm_dp_ctrl_clear_training_pattern(ctrl, panel, DP_PHY_DPRX);
++		if (ctrl->link_clks_on) {
++			msm_dp_ctrl_clear_training_pattern(ctrl, panel, DP_PHY_DPRX);
+ 
+-		msm_dp_ctrl_deinitialize_mainlink(ctrl, panel);
++			msm_dp_ctrl_deinitialize_mainlink(ctrl, panel);
++		}
+ 		rc = -ECONNRESET;
+ 	}
+ 
+@@ -2840,6 +2846,15 @@ static int msm_dp_ctrl_clk_init(struct msm_dp_ctrl *msm_dp_ctrl)
+ 	return 0;
+ }
+ 
++bool msm_dp_ctrl_link_clks_on(struct msm_dp_ctrl *msm_dp_ctrl)
++{
++	struct msm_dp_ctrl_private *ctrl;
++
++	ctrl = container_of(msm_dp_ctrl, struct msm_dp_ctrl_private, msm_dp_ctrl);
++
++	return ctrl->link_clks_on;
++}
++
+ bool msm_dp_ctrl_stream_clks_on(struct msm_dp_ctrl *msm_dp_ctrl,
+ 				enum msm_dp_stream_id stream_id)
+ {
+diff --git a/drivers/gpu/drm/msm/dp/dp_ctrl.h b/drivers/gpu/drm/msm/dp/dp_ctrl.h
+index 80d9258501..1ee235b7e8 100644
+--- a/drivers/gpu/drm/msm/dp/dp_ctrl.h
++++ b/drivers/gpu/drm/msm/dp/dp_ctrl.h
+@@ -57,6 +57,7 @@ void msm_dp_ctrl_enable_irq(struct msm_dp_ctrl *msm_dp_ctrl);
+ void msm_dp_ctrl_disable_irq(struct msm_dp_ctrl *msm_dp_ctrl);
+ 
+ void msm_dp_ctrl_reinit_phy(struct msm_dp_ctrl *msm_dp_ctrl);
++bool msm_dp_ctrl_link_clks_on(struct msm_dp_ctrl *msm_dp_ctrl);
+ bool msm_dp_ctrl_stream_clks_on(struct msm_dp_ctrl *dp_ctrl,
+ 				enum msm_dp_stream_id stream_id);
+ #endif /* _DP_CTRL_H_ */
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index 430395ca17..d3316d2766 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -1592,10 +1592,16 @@ static void msm_dp_display_unprepare(struct msm_dp_display_private *dp)
+ 	 * Failed link training leaves the link clocks off. Avoid accessing
+ 	 * link registers after a failed enable, but still release the
+ 	 * runtime-PM reference below.
++	 *
++	 * ->power_on does not tell: if only the video failed to start, it is
++	 * false, but the link is up and has to be taken down here.
+ 	 */
+-	if (!msm_dp_display->power_on)
++	if (!msm_dp_ctrl_link_clks_on(dp->ctrl))
+ 		goto out;
+ 
++	/* still on if the video failed to start */
++	msm_dp_ctrl_off_pixel_clk(dp->ctrl, dp->panel->stream_id);
++
+ 	/* dongle is still connected but sinks are disconnected */
+ 	if (dp->link->sink_count == 0)
+ 		msm_dp_link_psm_config(dp->link, &dp->panel->link_info, true);
+@@ -1608,9 +1614,9 @@ static void msm_dp_display_unprepare(struct msm_dp_display_private *dp)
+ 	else
+ 		msm_dp_display_host_phy_exit(dp);
+ 
++out:
+ 	msm_dp_display->power_on = false;
+ 
+-out:
+ 	pm_runtime_put_sync(&msm_dp_display->pdev->dev);
+ 
+ 	drm_dbg_dp(dp->drm_dev, "type=%d Done\n", msm_dp_display->connector_type);
+-- 
+2.43.0
+

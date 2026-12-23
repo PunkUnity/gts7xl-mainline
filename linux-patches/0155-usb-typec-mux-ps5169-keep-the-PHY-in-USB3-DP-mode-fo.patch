@@ -1,0 +1,54 @@
+From 23f451d2e34c91a4c43d2fdbfd4c8ad14e21f455 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 19:09:33 +0000
+Subject: [PATCH] usb: typec: mux: ps5169: keep the PHY in USB3+DP mode for
+ pins C and E
+
+For the pin assignments C and E the QMP combo PHY switches to its DP-only
+mode, but only if it is initialized at that moment. Whether it is depends
+on what happened before: on the first plug it is not, and stays in USB3+DP
+mode, while after an earlier screen it can be. On the Galaxy Tab S7+ the
+AUX channel does not work in the DP-only mode, so a screen that asks for
+pin C works or stays dark depending on the history.
+
+The board uses two DisplayPort lanes. The pin assignments C, D and E carry
+these two on the same pins, and the PHY drives them in USB3+DP mode. Ask
+the PHY for that mode with C and E as well. The redriver itself keeps its
+setting for four lanes.
+---
+ drivers/usb/typec/mux/ps5169.c | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/usb/typec/mux/ps5169.c b/drivers/usb/typec/mux/ps5169.c
+index fbdd81b709..f5e044943a 100644
+--- a/drivers/usb/typec/mux/ps5169.c
++++ b/drivers/usb/typec/mux/ps5169.c
+@@ -119,6 +119,7 @@ static int ps5169_mux_set(struct typec_mux_dev *mux,
+ 			  struct typec_mux_state *state)
+ {
+ 	struct ps5169 *ps = typec_mux_get_drvdata(mux);
++	struct typec_mux_state phy_state = *state;
+ 	int ret;
+ 
+ 	/*
+@@ -127,7 +128,16 @@ static int ps5169_mux_set(struct typec_mux_dev *mux,
+ 	 * failing (clock recovery) until reboot; USB3 does not use it yet.
+ 	 */
+ 	if (state->alt && state->alt->svid == USB_TYPEC_DP_SID) {
+-		ret = typec_mux_set(ps->typec_mux, state);
++		/*
++		 * DP runs on two lanes here, which C, D and E have on the same
++		 * pins. Keep the PHY in its USB3+DP mode for all of them: in
++		 * the DP-only mode AUX transfers fail on this board.
++		 */
++		if (phy_state.mode == TYPEC_DP_STATE_C ||
++		    phy_state.mode == TYPEC_DP_STATE_E)
++			phy_state.mode = TYPEC_DP_STATE_D;
++
++		ret = typec_mux_set(ps->typec_mux, &phy_state);
+ 		if (ret)
+ 			return ret;
+ 	}
+-- 
+2.43.0
+

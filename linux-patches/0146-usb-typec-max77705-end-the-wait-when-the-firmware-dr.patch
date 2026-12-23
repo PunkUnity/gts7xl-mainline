@@ -1,0 +1,116 @@
+From dd7916b8863315cbcc6fac852e6148d72ddbed7c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 19:06:25 +0000
+Subject: [PATCH] usb: typec: max77705: end the wait when the firmware drops a
+ command
+
+If the CCIC firmware cannot run a mailbox command it reports the SYSMsg
+APCMD_FAIL (0x33) and never sends APCmdRes for it. The driver only waits
+for APCmdRes, so such a command costs the full timeout of three seconds,
+with the port lock held: a replug, a role swap or the next request of the
+DisplayPort entry has to wait that long.
+
+Let the message end the wait. As the vendor driver does, send the command
+again, at most twice, but not a VDM request, which the DP state machine
+repeats on its own. The settle time after a failed command stays, so that
+an answer that arrives after all is not taken for the next command's.
+---
+ drivers/usb/typec/max77705_usbc.c | 30 +++++++++++++++++++++++++++---
+ 1 file changed, 27 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/usb/typec/max77705_usbc.c b/drivers/usb/typec/max77705_usbc.c
+index 3bb5d2dead..063b91ee31 100644
+--- a/drivers/usb/typec/max77705_usbc.c
++++ b/drivers/usb/typec/max77705_usbc.c
+@@ -133,6 +133,7 @@ enum max77705_ccistat {
+ /* SYSMsg values the driver acts on, max77705.h:376-384 */
+ #define MAX77705_SYSMSG_BOOT_WDT	0x03
+ #define MAX77705_SYSMSG_BOOT_POR	0x05
++#define MAX77705_SYSMSG_APCMD_FAIL	0x33
+ 
+ /* PDMsg values the driver acts on, max77705.h:428-460 */
+ #define MAX77705_PDMSG_SNK_PSRDY		0x01
+@@ -207,6 +208,8 @@ static const struct max77705_vdm_req max77705_vdm_reqs[] = {
+ 
+ #define MAX77705_CMD_TIMEOUT_MS		3000	/* OPCODE_WAIT_TIMEOUT, max77705.h:507 */
+ #define MAX77705_CMD_POLL_US		5000
++/* times a command is sent again after the firmware reported it as failed */
++#define MAX77705_CMD_RESENDS		2
+ 
+ /*
+  * Sink policy, ADR-003: stock's battery,max_input_voltage (9 V),
+@@ -290,6 +293,7 @@ struct max77705_usbc {
+ 	/* serializes the mailbox and all port state below */
+ 	struct mutex lock;
+ 	struct completion cmd_done;
++	bool cmd_failed;	/* cmd_done completed by SYSMsg APCMD_FAIL */
+ 	bool irq_ready;
+ 
+ 	/* events queued by the handler, consumed in order by the work */
+@@ -504,7 +508,7 @@ static int max77705_usbc_wait_cmd(struct max77705_usbc *u)
+ 
+ 		if (!wait_for_completion_timeout(&u->cmd_done, timeout))
+ 			return -ETIMEDOUT;
+-		return 0;
++		return READ_ONCE(u->cmd_failed) ? -EREMOTEIO : 0;
+ 	}
+ 
+ 	/*
+@@ -546,6 +550,7 @@ static int max77705_usbc_do_cmd(struct max77705_usbc *u, u8 op,
+ 	if (wlen)
+ 		memcpy(&buf[1], wdata, wlen);
+ 
++	WRITE_ONCE(u->cmd_failed, false);
+ 	reinit_completion(&u->cmd_done);
+ 
+ 	ret = regmap_bulk_write(u->regmap, MAX77705_OPCODE_WRITE, buf, wlen + 1);
+@@ -560,7 +565,8 @@ static int max77705_usbc_do_cmd(struct max77705_usbc *u, u8 op,
+ 
+ 	ret = max77705_usbc_wait_cmd(u);
+ 	if (ret) {
+-		dev_warn(u->dev, "opcode 0x%02x: no response (%d)\n", op, ret);
++		dev_warn(u->dev, "opcode 0x%02x: %s (%d)\n", op,
++			 ret == -EREMOTEIO ? "failed" : "no response", ret);
+ 		/*
+ 		 * A late APCmdRes for this command would complete the next
+ 		 * command's wait, and a repeated opcode (CTRL1_W) passes the
+@@ -593,10 +599,22 @@ static int max77705_usbc_cmd(struct max77705_usbc *u, u8 op,
+ 			     const u8 *wdata, size_t wlen,
+ 			     u8 *rdata, size_t rlen)
+ {
++	unsigned int resends = MAX77705_CMD_RESENDS;
+ 	ktime_t start = ktime_get();
+ 	int ret;
+ 
+-	ret = max77705_usbc_do_cmd(u, op, wdata, wlen, rdata, rlen);
++	/*
++	 * After APCMD_FAIL stock sends the command again, but drops a VDM
++	 * request (usbc.c:2925-2965); those are repeated by the DP state
++	 * machine.
++	 */
++	if (op == MAX77705_OP_SET_VDM_REQ)
++		resends = 0;
++
++	do {
++		ret = max77705_usbc_do_cmd(u, op, wdata, wlen, rdata, rlen);
++	} while (ret == -EREMOTEIO && resends--);
++
+ 	max77705_usbc_log(u, "cmd %02x %*ph: %d, %lld ms", op,
+ 			  (int)min_t(size_t, wlen, 9), wdata, ret,
+ 			  ktime_ms_delta(ktime_get(), start));
+@@ -1984,6 +2002,12 @@ static irqreturn_t max77705_usbc_irq(int irq, void *data)
+ 	if ((ev.uic & MAX77705_UIC_SYSMSG) &&
+ 	    !regmap_read(u->regmap, MAX77705_USBC_STATUS2, &val))
+ 		ev.sysmsg = val;
++	/* The command was dropped by the firmware: no APCmdRes will follow. */
++	if (ev.sysmsg == MAX77705_SYSMSG_APCMD_FAIL &&
++	    !(ints[0] & MAX77705_UIC_APCMDRES)) {
++		WRITE_ONCE(u->cmd_failed, true);
++		complete(&u->cmd_done);
++	}
+ 	if ((ev.pd & MAX77705_PD_PDMSG) &&
+ 	    !regmap_read(u->regmap, MAX77705_PD_STATUS0, &val))
+ 		ev.pdmsg = val;
+-- 
+2.43.0
+

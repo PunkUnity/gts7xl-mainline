@@ -1,0 +1,79 @@
+From 81cc41707f38c026062b447ff47e0ba25a3de07d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 19:04:00 +0000
+Subject: [PATCH] drm/msm/dp: add a parameter for the maximum link rate
+
+Without link-frequencies in the devicetree the link rate is limited to
+HBR2. On boards that wire two DisplayPort lanes, that is not enough for
+modes like 3840x2160 at 60 Hz in RGB, while the controller and the PHY can
+do HBR3 (8.1 Gbit/s per lane).
+
+Whether a board runs HBR3 cleanly through its redriver, connector and the
+cable can only be found out with real screens. Do not change the default
+for that, but let it be tried at runtime: with
+
+  echo 810000 > /sys/module/msm/parameters/dp_max_link_rate
+
+the next plugged screen is trained with up to HBR3, and link training still
+falls back to the lower rates. 0, the default, keeps the limit as it is.
+The parameter can also be used to run a marginal cable at a lower rate.
+---
+ drivers/gpu/drm/msm/dp/dp_panel.c | 30 +++++++++++++++++++++++++++---
+ 1 file changed, 27 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_panel.c b/drivers/gpu/drm/msm/dp/dp_panel.c
+index 7f89532a33..8225a31ad0 100644
+--- a/drivers/gpu/drm/msm/dp/dp_panel.c
++++ b/drivers/gpu/drm/msm/dp/dp_panel.c
+@@ -13,11 +13,32 @@
+ #include <drm/drm_print.h>
+ 
+ #include <linux/io.h>
++#include <linux/moduleparam.h>
+ #include <linux/types.h>
+ #include <asm/byteorder.h>
+ 
+ #define DP_INTF_CONFIG_DATABUS_WIDEN     BIT(4)
+ 
++static uint dp_max_link_rate;
++module_param(dp_max_link_rate, uint, 0644);
++MODULE_PARM_DESC(dp_max_link_rate,
++		 "Max DP link rate per lane in 10 kbit/s: 162000, 270000, 540000 or 810000 (0 = limit from the devicetree, HBR2 without one)");
++
++static u32 msm_dp_panel_max_link_rate(const struct msm_dp_link *link)
++{
++	u32 rate = READ_ONCE(dp_max_link_rate);
++
++	switch (rate) {
++	case 162000:
++	case 270000:
++	case 540000:
++	case 810000:
++		return rate;
++	default:
++		return link->max_dp_link_rate;
++	}
++}
++
+ struct msm_dp_panel_private {
+ 	struct device *dev;
+ 	struct drm_device *drm_dev;
+@@ -272,9 +293,12 @@ static int msm_dp_panel_read_dpcd(struct msm_dp_panel *msm_dp_panel)
+ 	if (!link_info->rate) {
+ 		link_info->rate = drm_dp_max_link_rate(dpcd);
+ 
+-		/* Limit link rate from link-frequencies of endpoint property of dtsi */
+-		if (link_info->rate > link->max_dp_link_rate)
+-			link_info->rate = link->max_dp_link_rate;
++		/*
++		 * Limit link rate from link-frequencies of endpoint property of
++		 * dtsi or from the module parameter
++		 */
++		link_info->rate = min(link_info->rate,
++				      msm_dp_panel_max_link_rate(link));
+ 
+ 		/* Limit link rate from LTTPR capabilities, if any */
+ 		if (max_lttpr_rate && max_lttpr_rate < link_info->rate)
+-- 
+2.43.0
+

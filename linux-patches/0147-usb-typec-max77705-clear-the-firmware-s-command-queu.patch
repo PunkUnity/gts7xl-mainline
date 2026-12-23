@@ -1,0 +1,145 @@
+From 11937c27fd907166e43b6067397ca3f9ef52c6f1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 19:06:25 +0000
+Subject: [PATCH] usb: typec: max77705: clear the firmware's command queue on
+ detach
+
+The CCIC firmware keeps its own queue of AP commands. A request the last
+partner never answered can stay in there after the cable is pulled, and
+the requests for the next partner may then wait behind it.
+
+The vendor driver sends opcode 0x70 (FW_OPCODE_CLEAR, no data) on every
+detach, "to sync with driver". Do the same, once the port is detached and
+VBUS is off. As there, the opcode in the reply is not checked.
+
+If the firmware does not answer it on three detaches in a row, the opcode
+is not used again, which leaves the behaviour as before. The module
+parameter clear_on_detach switches it off, to compare replugs with and
+without it.
+---
+ drivers/usb/typec/max77705_usbc.c | 41 +++++++++++++++++++++++++------
+ 1 file changed, 34 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/usb/typec/max77705_usbc.c b/drivers/usb/typec/max77705_usbc.c
+index 063b91ee31..24c94aba9f 100644
+--- a/drivers/usb/typec/max77705_usbc.c
++++ b/drivers/usb/typec/max77705_usbc.c
+@@ -157,6 +157,7 @@ enum max77705_ccistat {
+ #define MAX77705_OP_SET_ALTMODE		0x55
+ #define MAX77705_OP_SET_VDM_REQ		0x48
+ #define MAX77705_OP_GET_VDM_RESP	0x4b
++#define MAX77705_OP_FW_CLEAR		0x70	/* usbc.c:2387-2400 */
+ #define MAX77705_OP_APDO_REQUEST	0x3a	/* pd.c:288 */
+ #define MAX77705_OP_SET_PPS		0x3c	/* pd.c:167 */
+ 
+@@ -208,6 +209,8 @@ static const struct max77705_vdm_req max77705_vdm_reqs[] = {
+ 
+ #define MAX77705_CMD_TIMEOUT_MS		3000	/* OPCODE_WAIT_TIMEOUT, max77705.h:507 */
+ #define MAX77705_CMD_POLL_US		5000
++#define MAX77705_CLEAR_TIMEOUT_MS	1000
++#define MAX77705_CLEAR_FAILS		3
+ /* times a command is sent again after the firmware reported it as failed */
+ #define MAX77705_CMD_RESENDS		2
+ 
+@@ -294,6 +297,7 @@ struct max77705_usbc {
+ 	struct mutex lock;
+ 	struct completion cmd_done;
+ 	bool cmd_failed;	/* cmd_done completed by SYSMsg APCMD_FAIL */
++	unsigned int clear_fails;	/* FW_CLEAR not answered, in a row */
+ 	bool irq_ready;
+ 
+ 	/* events queued by the handler, consumed in order by the work */
+@@ -450,6 +454,7 @@ static bool max77705_usbc_cmd_allowed(struct max77705_usbc *u, u8 op,
+ 
+ 	switch (op) {
+ 	case MAX77705_OP_CURRENT_SRCCAP:
++	case MAX77705_OP_FW_CLEAR:
+ 		return len == 0;
+ 	case MAX77705_OP_FACTORY_TEST:
+ 		return len == 1 && data[0] == MAX77705_AUTO_VBUS_OFF;
+@@ -498,15 +503,13 @@ static bool max77705_usbc_cmd_allowed(struct max77705_usbc *u, u8 op,
+ 	}
+ }
+ 
+-static int max77705_usbc_wait_cmd(struct max77705_usbc *u)
++static int max77705_usbc_wait_cmd(struct max77705_usbc *u, unsigned int ms)
+ {
+ 	unsigned int val;
+ 	int ret;
+ 
+ 	if (u->irq_ready) {
+-		unsigned long timeout = msecs_to_jiffies(MAX77705_CMD_TIMEOUT_MS);
+-
+-		if (!wait_for_completion_timeout(&u->cmd_done, timeout))
++		if (!wait_for_completion_timeout(&u->cmd_done, msecs_to_jiffies(ms)))
+ 			return -ETIMEDOUT;
+ 		return READ_ONCE(u->cmd_failed) ? -EREMOTEIO : 0;
+ 	}
+@@ -520,7 +523,7 @@ static int max77705_usbc_wait_cmd(struct max77705_usbc *u)
+ 	ret = regmap_read_poll_timeout(u->regmap, MAX77705_UIC_INT, val,
+ 				       val & MAX77705_UIC_APCMDRES,
+ 				       MAX77705_CMD_POLL_US,
+-				       MAX77705_CMD_TIMEOUT_MS * USEC_PER_MSEC);
++				       ms * USEC_PER_MSEC);
+ 	return ret;
+ }
+ 
+@@ -563,7 +566,9 @@ static int max77705_usbc_do_cmd(struct max77705_usbc *u, u8 op,
+ 			return ret;
+ 	}
+ 
+-	ret = max77705_usbc_wait_cmd(u);
++	ret = max77705_usbc_wait_cmd(u, op == MAX77705_OP_FW_CLEAR ?
++				     MAX77705_CLEAR_TIMEOUT_MS :
++				     MAX77705_CMD_TIMEOUT_MS);
+ 	if (ret) {
+ 		dev_warn(u->dev, "opcode 0x%02x: %s (%d)\n", op,
+ 			 ret == -EREMOTEIO ? "failed" : "no response", ret);
+@@ -584,7 +589,8 @@ static int max77705_usbc_do_cmd(struct max77705_usbc *u, u8 op,
+ 	if (ret)
+ 		return ret;
+ 
+-	if (buf[0] != op) {
++	/* The reply to a clear can still carry another opcode (usbc.c:2121) */
++	if (buf[0] != op && op != MAX77705_OP_FW_CLEAR) {
+ 		dev_warn(u->dev, "opcode 0x%02x: echo 0x%02x\n", op, buf[0]);
+ 		return -EIO;
+ 	}
+@@ -626,6 +632,26 @@ static int max77705_usbc_cmd_byte(struct max77705_usbc *u, u8 op, u8 data)
+ 	return max77705_usbc_cmd(u, op, &data, 1, NULL, 0);
+ }
+ 
++static bool clear_on_detach = true;
++module_param(clear_on_detach, bool, 0644);
++MODULE_PARM_DESC(clear_on_detach, "Clear the firmware's command queue on every detach");
++
++/*
++ * Drop what the firmware still has queued from the last partner, as stock
++ * does on every detach (cc.c:762). A firmware that never answers this is
++ * not asked again.
++ */
++static void max77705_usbc_clear_fw_queue(struct max77705_usbc *u)
++{
++	if (!clear_on_detach || u->clear_fails >= MAX77705_CLEAR_FAILS)
++		return;
++
++	if (!max77705_usbc_cmd(u, MAX77705_OP_FW_CLEAR, NULL, 0, NULL, 0))
++		u->clear_fails = 0;
++	else if (++u->clear_fails == MAX77705_CLEAR_FAILS)
++		dev_warn(u->dev, "command queue cannot be cleared, giving up on it\n");
++}
++
+ /* Charger input current limit */
+ 
+ static int max77705_usbc_get_ilim(struct max77705_usbc *u, int *ua)
+@@ -1020,6 +1046,7 @@ static void max77705_usbc_update_cc(struct max77705_usbc *u, u8 cc_status0)
+ 			dev_dbg(u->dev, "detached\n");
+ 			max77705_usbc_log(u, "detached");
+ 			max77705_usbc_detach(u);
++			max77705_usbc_clear_fw_queue(u);
+ 		}
+ 		return;
+ 	}
+-- 
+2.43.0
+

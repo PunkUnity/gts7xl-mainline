@@ -1,0 +1,164 @@
+From 7fa77b956c79311bf52ace14dc029fdeeae6a71b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 19:38:09 +0000
+Subject: [PATCH] usb: typec: max77705: do not miss an unplug while the port is
+ busy
+
+The interrupt handler queues events for the work, which reads the CC state
+when it gets to them. The work can be busy for a second and more: it
+reports the hotplug to DRM, which reads the EDID in that call. If the plug
+was pulled and put back meanwhile, CC shows a sink port as before, the
+detach is never seen, and the DisplayPort entry of the new plug never
+starts: the screen stays dark.
+
+Read CC_STATUS0 in the handler and queue the detach with the event. The
+work then finishes with the old partner before it looks at the new state.
+Only the change to "nothing attached" counts, so that several interrupts of
+one unplug do not detach twice.
+---
+ drivers/usb/typec/max77705_usbc.c | 41 +++++++++++++++++++++++++------
+ 1 file changed, 34 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/usb/typec/max77705_usbc.c b/drivers/usb/typec/max77705_usbc.c
+index 44bbc71f4c..4e917a12fc 100644
+--- a/drivers/usb/typec/max77705_usbc.c
++++ b/drivers/usb/typec/max77705_usbc.c
+@@ -287,6 +287,7 @@ struct max77705_usbc_ev {
+ 	u8 pdmsg;
+ 	u8 sysmsg;
+ 	u8 vdm;
++	bool detached;		/* CCStat went to none */
+ };
+ 
+ struct max77705_usbc_log_line {
+@@ -318,6 +319,8 @@ struct max77705_usbc {
+ 	DECLARE_KFIFO(ev_fifo, struct max77705_usbc_ev, MAX77705_EV_FIFO_SIZE);
+ 	bool ev_overflow;	/* an event was dropped: resync from levels */
+ 	bool ev_reset_lost;	/* a dropped event reported a CCIC reset */
++	bool ev_detach_lost;	/* a dropped event reported a detach */
++	enum max77705_ccstat irq_ccstat;	/* as the handler last read it */
+ 
+ 	struct typec_port *port;
+ 	struct typec_partner *partner;
+@@ -387,6 +390,14 @@ struct max77705_usbc {
+ 	bool dp_no_screen;	/* DP entered, but the hub has no screen */
+ };
+ 
++static enum max77705_ccstat max77705_ccstat(u8 cc_status0)
++{
++	u8 ccstat = FIELD_GET(MAX77705_CCSTAT, cc_status0);
++
++	/* error and disabled are the same as nothing plugged in */
++	return ccstat > MAX77705_CC_DEBUG ? MAX77705_CC_NONE : ccstat;
++}
++
+ static bool max77705_usbc_writeable_reg(struct device *dev, unsigned int reg)
+ {
+ 	/* The masks and the mailbox window; never the CCIC reset at 0x80. */
+@@ -1070,12 +1081,9 @@ static void max77705_usbc_detach(struct max77705_usbc *u)
+  */
+ static void max77705_usbc_update_cc(struct max77705_usbc *u, u8 cc_status0)
+ {
+-	enum max77705_ccstat ccstat = FIELD_GET(MAX77705_CCSTAT, cc_status0);
++	enum max77705_ccstat ccstat = max77705_ccstat(cc_status0);
+ 	enum max77705_ccstat old = u->ccstat;
+ 
+-	if (ccstat > MAX77705_CC_DEBUG)	/* error, disabled */
+-		ccstat = MAX77705_CC_NONE;
+-
+ 	u->cc_status0 = cc_status0;
+ 
+ 	/*
+@@ -2036,7 +2044,8 @@ static void max77705_usbc_dp_event(struct max77705_usbc *u,
+ 
+ /*
+  * Handle one interrupt event. CC and data-role state are read as levels
+- * here; PDMsg and SYSMsg come from the event, as read by the handler.
++ * here; PDMsg, SYSMsg and a detach come from the event, as read by the
++ * handler.
+  */
+ static void max77705_usbc_handle_ev(struct max77705_usbc *u,
+ 				    const struct max77705_usbc_ev *ev)
+@@ -2054,6 +2063,10 @@ static void max77705_usbc_handle_ev(struct max77705_usbc *u,
+ 	if (u->halted)
+ 		return;
+ 
++	/* Another partner can be there by now, finish with the old one first */
++	if (ev->detached)
++		max77705_usbc_update_cc(u, 0);
++
+ 	if (regmap_read(u->regmap, MAX77705_CC_STATUS0, &cc_status0))
+ 		return;
+ 
+@@ -2107,7 +2120,7 @@ static void max77705_usbc_work(struct work_struct *work)
+ {
+ 	struct max77705_usbc *u = container_of(work, struct max77705_usbc, work);
+ 	struct max77705_usbc_ev ev;
+-	bool overflow, reset_lost, got, any = false;
++	bool overflow, reset_lost, detach_lost, got, any = false;
+ 	unsigned long flags;
+ 
+ 	mutex_lock(&u->lock);
+@@ -2126,8 +2139,10 @@ static void max77705_usbc_work(struct work_struct *work)
+ 	spin_lock_irqsave(&u->ev_lock, flags);
+ 	overflow = u->ev_overflow;
+ 	reset_lost = u->ev_reset_lost;
++	detach_lost = u->ev_detach_lost;
+ 	u->ev_overflow = false;
+ 	u->ev_reset_lost = false;
++	u->ev_detach_lost = false;
+ 	spin_unlock_irqrestore(&u->ev_lock, flags);
+ 
+ 	if (overflow)
+@@ -2145,6 +2160,7 @@ static void max77705_usbc_work(struct work_struct *work)
+ 	 */
+ 	if (!any || overflow) {
+ 		memset(&ev, 0, sizeof(ev));
++		ev.detached = detach_lost;
+ 		max77705_usbc_handle_ev(u, &ev);
+ 	}
+ 
+@@ -2156,7 +2172,8 @@ static void max77705_usbc_work(struct work_struct *work)
+  * interrupt registers clears them (stock max77705-irq.c:339-341). Mailbox
+  * commands wait for APCmdRes here, so all other work is deferred; the
+  * PDMsg and SYSMsg reports are read now, before a later message can
+- * overwrite them, and queued in order.
++ * overwrite them, and queued in order. So is a detach: the work can be busy
++ * for longer than it takes to put the plug back in.
+  */
+ static irqreturn_t max77705_usbc_irq(int irq, void *data)
+ {
+@@ -2190,6 +2207,13 @@ static irqreturn_t max77705_usbc_irq(int irq, void *data)
+ 	if ((ev.pd & MAX77705_PD_PDMSG) &&
+ 	    !regmap_read(u->regmap, MAX77705_PD_STATUS0, &val))
+ 		ev.pdmsg = val;
++	if ((ints[1] || (ev.uic & MAX77705_UIC_VBUSDET)) &&
++	    !regmap_read(u->regmap, MAX77705_CC_STATUS0, &val)) {
++		enum max77705_ccstat ccstat = max77705_ccstat(val);
++
++		ev.detached = !ccstat && u->irq_ccstat;
++		u->irq_ccstat = ccstat;
++	}
+ 
+ 	max77705_usbc_log(u, "irq uic %02x cc %02x pd %02x vdm %02x sysmsg %02x pdmsg %02x",
+ 			  ints[0], ints[1], ev.pd, ev.vdm, ev.sysmsg, ev.pdmsg);
+@@ -2199,6 +2223,8 @@ static irqreturn_t max77705_usbc_irq(int irq, void *data)
+ 		u->ev_overflow = true;
+ 		if (max77705_sysmsg_is_reset(ev.sysmsg))
+ 			u->ev_reset_lost = true;
++		if (ev.detached)
++			u->ev_detach_lost = true;
+ 	}
+ 	spin_unlock_irqrestore(&u->ev_lock, flags);
+ 
+@@ -2603,6 +2629,7 @@ static int max77705_usbc_probe(struct i2c_client *client)
+ 
+ 	u->dev = dev;
+ 	mutex_init(&u->lock);
++	u->irq_ccstat = MAX77705_CC_SINK;	/* let the first detach count */
+ 	spin_lock_init(&u->ev_lock);
+ 	spin_lock_init(&u->log_lock);
+ 	init_completion(&u->cmd_done);
+-- 
+2.43.0
+

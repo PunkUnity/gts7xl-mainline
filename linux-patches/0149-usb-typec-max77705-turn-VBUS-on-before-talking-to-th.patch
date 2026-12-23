@@ -1,0 +1,43 @@
+From da3f2815ac46a3cce608be851e16d167547fae92 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 19:06:42 +0000
+Subject: [PATCH] usb: typec: max77705: turn VBUS on before talking to the
+ mailbox
+
+When a device or a hub without a charger is attached, the driver first
+sends the mailbox command that routes D+/D- and only then turns VBUS on.
+If the firmware is slow to answer, the device is left without power for up
+to three seconds, while the Type-C specification allows a source 275 ms
+(tVBUSON); a hub may give up on the attach in that time.
+
+VBUS does not depend on the command. Turn it on first. The checks in
+max77705_usbc_vbus_set() are the same as before: only as a source, and
+never on a bus that is powered already.
+---
+ drivers/usb/typec/max77705_usbc.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/usb/typec/max77705_usbc.c b/drivers/usb/typec/max77705_usbc.c
+index cecc727f6e..fccf274065 100644
+--- a/drivers/usb/typec/max77705_usbc.c
++++ b/drivers/usb/typec/max77705_usbc.c
+@@ -1116,13 +1116,15 @@ static void max77705_usbc_update_cc(struct max77705_usbc *u, u8 cc_status0)
+ 		typec_set_pwr_role(u->port, TYPEC_SOURCE);
+ 		typec_set_pwr_opmode(u->port, TYPEC_PWR_MODE_USB);
+ 		if (old == MAX77705_CC_NONE) {
++			/* First, the mailbox can take its time to answer */
++			max77705_usbc_vbus_source(u, 0);
+ 			max77705_usbc_set_data_role(u, TYPEC_HOST);
+ 			max77705_usbc_register_partner(u, TYPEC_ACCESSORY_NONE);
+ 		} else {
+ 			max77705_usbc_restore_ilim(u);
+ 			max77705_usbc_pd_reset(u);
++			max77705_usbc_vbus_source(u, 0);
+ 		}
+-		max77705_usbc_vbus_source(u, 0);
+ 		break;
+ 	case MAX77705_CC_AUDIO:
+ 	case MAX77705_CC_DEBUG:
+-- 
+2.43.0
+

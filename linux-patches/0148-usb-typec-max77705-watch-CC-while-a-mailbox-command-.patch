@@ -1,0 +1,176 @@
+From db35eb42a31721f6586a0b05d23612ee20d5e93a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 19:37:30 +0000
+Subject: [PATCH] usb: typec: max77705: watch CC while a mailbox command is
+ pending
+
+The CCIC sends no detach interrupt while the tablet is the source, so
+vbus_guard polls CC and switches VBUS off once the partner is gone. It
+needs the port lock and the ordered workqueue, both of which are taken
+while a mailbox command is waited for. If the firmware does not answer,
+that is three seconds and more, in which VBUS stays on at an open port, and
+a charger that is plugged in meanwhile meets a running boost.
+
+Wait in steps of the guard's period while VBUS is on and do its check in
+between. Detach the old partner from the guard afterwards, also if CC shows
+a new one by then.
+
+This matters more once VBUS is turned on before the first command of an
+attach, which the next change does.
+---
+ drivers/usb/typec/max77705_usbc.c | 95 +++++++++++++++++++++----------
+ 1 file changed, 64 insertions(+), 31 deletions(-)
+
+diff --git a/drivers/usb/typec/max77705_usbc.c b/drivers/usb/typec/max77705_usbc.c
+index 24c94aba9f..cecc727f6e 100644
+--- a/drivers/usb/typec/max77705_usbc.c
++++ b/drivers/usb/typec/max77705_usbc.c
+@@ -291,6 +291,7 @@ struct max77705_usbc {
+ 	struct delayed_work vbus_work;
+ 	struct delayed_work vbus_guard;
+ 	unsigned long cc_lost_since;	/* jiffies, 0: partner seen */
++	bool vbus_lost;		/* VBUS went off in a command, detach is due */
+ 	struct delayed_work recover_work;
+ 
+ 	/* serializes the mailbox and all port state below */
+@@ -503,15 +504,31 @@ static bool max77705_usbc_cmd_allowed(struct max77705_usbc *u, u8 op,
+ 	}
+ }
+ 
++static bool max77705_usbc_vbus_check(struct max77705_usbc *u);
++
+ static int max77705_usbc_wait_cmd(struct max77705_usbc *u, unsigned int ms)
+ {
++	unsigned long left = msecs_to_jiffies(ms), slice;
+ 	unsigned int val;
+ 	int ret;
+ 
+ 	if (u->irq_ready) {
+-		if (!wait_for_completion_timeout(&u->cmd_done, msecs_to_jiffies(ms)))
+-			return -ETIMEDOUT;
+-		return READ_ONCE(u->cmd_failed) ? -EREMOTEIO : 0;
++		/*
++		 * The caller holds the lock, so vbus_guard cannot run. Watch
++		 * CC here while VBUS is on, and let the guard do the rest.
++		 */
++		do {
++			slice = u->vbus_on ?
++				min(left, msecs_to_jiffies(MAX77705_VBUS_GUARD_MS)) : left;
++			if (wait_for_completion_timeout(&u->cmd_done, slice))
++				return READ_ONCE(u->cmd_failed) ? -EREMOTEIO : 0;
++			left -= slice;
++			if (u->vbus_on && max77705_usbc_vbus_check(u)) {
++				u->vbus_lost = true;
++				mod_delayed_work(u->wq, &u->vbus_guard, 0);
++			}
++		} while (left);
++		return -ETIMEDOUT;
+ 	}
+ 
+ 	/*
+@@ -836,51 +853,66 @@ static void max77705_usbc_vbus_work(struct work_struct *work)
+ /*
+  * gts7xl: CC check while sourcing, for a detach whose interrupt never
+  * came. A source on CC is someone else's VBUS: off now. No partner: off
+- * after MAX77705_VBUS_LOST_MS, then a full resync from levels.
++ * after MAX77705_VBUS_LOST_MS. True if VBUS was turned off.
+  */
+-static void max77705_usbc_handle_ev(struct max77705_usbc *u,
+-				    const struct max77705_usbc_ev *ev);
+-
+-static void max77705_usbc_vbus_guard(struct work_struct *work)
++static bool max77705_usbc_vbus_check(struct max77705_usbc *u)
+ {
+-	struct max77705_usbc *u = container_of(to_delayed_work(work),
+-					       struct max77705_usbc, vbus_guard);
+-	struct max77705_usbc_ev ev = { };
+ 	unsigned int cc;
+ 	u8 ccstat;
+ 
+-	mutex_lock(&u->lock);
+-	if (!u->vbus_on)
+-		goto out;
+-
+ 	if (regmap_read(u->regmap, MAX77705_CC_STATUS0, &cc))
+-		goto again;
++		return false;
+ 
+ 	ccstat = FIELD_GET(MAX77705_CCSTAT, cc);
+ 	if (ccstat == MAX77705_CC_SOURCE) {
+ 		u->cc_lost_since = 0;
+-		goto again;
++		return false;
+ 	}
+ 
+ 	if (ccstat == MAX77705_CC_SINK) {
+ 		max77705_usbc_vbus_off(u, "off: guard, CC shows a source");
+-	} else if (!u->cc_lost_since) {
++		return true;
++	}
++
++	if (!u->cc_lost_since) {
+ 		u->cc_lost_since = jiffies ?: 1;
+-		goto again;
+-	} else if (time_before(jiffies, u->cc_lost_since +
+-			       msecs_to_jiffies(MAX77705_VBUS_LOST_MS))) {
+-		goto again;
+-	} else {
+-		max77705_usbc_vbus_off(u, "off: guard, no sink partner on CC");
++		return false;
+ 	}
+ 
+-	/* The missed event: take attach, detach and roles from levels. */
+-	max77705_usbc_handle_ev(u, &ev);
+-	goto out;
+-again:
+-	queue_delayed_work(u->wq, &u->vbus_guard,
+-			   msecs_to_jiffies(MAX77705_VBUS_GUARD_MS));
+-out:
++	if (time_before(jiffies, u->cc_lost_since +
++			msecs_to_jiffies(MAX77705_VBUS_LOST_MS)))
++		return false;
++
++	max77705_usbc_vbus_off(u, "off: guard, no sink partner on CC");
++	return true;
++}
++
++static void max77705_usbc_handle_ev(struct max77705_usbc *u,
++				    const struct max77705_usbc_ev *ev);
++static void max77705_usbc_update_cc(struct max77705_usbc *u, u8 cc_status0);
++
++static void max77705_usbc_vbus_guard(struct work_struct *work)
++{
++	struct max77705_usbc *u = container_of(to_delayed_work(work),
++					       struct max77705_usbc, vbus_guard);
++	struct max77705_usbc_ev ev = { };
++
++	mutex_lock(&u->lock);
++	if (u->vbus_lost) {
++		/*
++		 * Turned off while a command was waited for. The next partner
++		 * can be there by now: finish with the one that left first.
++		 */
++		max77705_usbc_update_cc(u, 0);
++		max77705_usbc_handle_ev(u, &ev);
++	} else if (u->vbus_on) {
++		/* The missed event: take attach, detach and roles from levels. */
++		if (max77705_usbc_vbus_check(u))
++			max77705_usbc_handle_ev(u, &ev);
++		else
++			queue_delayed_work(u->wq, &u->vbus_guard,
++					   msecs_to_jiffies(MAX77705_VBUS_GUARD_MS));
++	}
+ 	mutex_unlock(&u->lock);
+ }
+ 
+@@ -992,6 +1024,7 @@ static void max77705_usbc_pd_reset(struct max77705_usbc *u)
+ static void max77705_usbc_detach(struct max77705_usbc *u)
+ {
+ 	max77705_usbc_vbus_off(u, "off: detach");
++	u->vbus_lost = false;
+ 
+ 	/* Nothing else enables the OTG regulator; it must be off now. */
+ 	if (u->vbus && !u->vbus_on && regulator_is_enabled(u->vbus) > 0)
+-- 
+2.43.0
+

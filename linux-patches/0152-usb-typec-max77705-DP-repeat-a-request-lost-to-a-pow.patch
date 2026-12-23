@@ -1,0 +1,103 @@
+From ae9ec5676c33122246f470778c477d7546d67596 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 19:08:23 +0000
+Subject: [PATCH] usb: typec: max77705: DP: repeat a request lost to a power
+ negotiation
+
+If a power negotiation comes in between, the CCIC firmware drops a VDM
+request of the AP and reports the SYSMsg POWER_NEGO (0x80). Hubs that
+pass power through negotiate again right after the attach, just when the
+DisplayPort entry runs. The driver ignores the message and only starts
+over after its timeout of three seconds.
+
+Send the request again at once, as the vendor driver does, at most three
+times per attach. The timeout stays behind it.
+---
+ drivers/usb/typec/max77705_usbc.c | 31 +++++++++++++++++++++++++++++++
+ 1 file changed, 31 insertions(+)
+
+diff --git a/drivers/usb/typec/max77705_usbc.c b/drivers/usb/typec/max77705_usbc.c
+index 3eed67cf03..c27c2a2031 100644
+--- a/drivers/usb/typec/max77705_usbc.c
++++ b/drivers/usb/typec/max77705_usbc.c
+@@ -144,6 +144,7 @@ enum max77705_dp_state {
+ #define MAX77705_SYSMSG_BOOT_WDT	0x03
+ #define MAX77705_SYSMSG_BOOT_POR	0x05
+ #define MAX77705_SYSMSG_APCMD_FAIL	0x33
++#define MAX77705_SYSMSG_POWER_NEGO	0x80
+ 
+ /* PDMsg values the driver acts on, max77705.h:428-460 */
+ #define MAX77705_PDMSG_SNK_PSRDY		0x01
+@@ -377,6 +378,8 @@ struct max77705_usbc {
+ 	bool dp_hpd_want;	/* as the partner last said */
+ 	struct delayed_work dp_hpd_work;
+ 	struct delayed_work dp_kick_work;
++	const char *dp_req;	/* the last request, max77705_vdm_reqs */
++	unsigned int dp_resends;
+ 	u8 dp_status_sub;	/* VDM with the latest DP status, 0x10 or 0x06 */
+ 	unsigned int dp_kicks;	/* times the entry was started */
+ 	bool dp_entered;	/* Enter Mode was accepted since the attach */
+@@ -1614,6 +1617,8 @@ static bool max77705_usbc_masks_lost(struct max77705_usbc *u)
+ /* after those, a few more in case the partner takes its time */
+ #define MAX77705_DP_SLOW_MS		30000
+ #define MAX77705_DP_KICKS_MAX		15U
++/* a request is sent again at once, at most this often per attach */
++#define MAX77705_DP_RESENDS		3
+ 
+ static bool dp_prefer_pin_c;
+ module_param(dp_prefer_pin_c, bool, 0644);
+@@ -1742,6 +1747,7 @@ static void max77705_usbc_dp_reset(struct max77705_usbc *u)
+ 	u->dp_pins = 0;
+ 	u->dp_status_sub = 0;
+ 	u->dp_kicks = 0;
++	u->dp_resends = 0;
+ 	u->dp_entered = false;
+ 	u->dp_no_screen = false;
+ 	cancel_delayed_work(&u->dp_kick_work);
+@@ -1890,11 +1896,32 @@ static void max77705_usbc_dp_request(struct max77705_usbc *u, const char *name,
+ {
+ 	int ret = max77705_usbc_vdm_send(u, name);
+ 
++	u->dp_req = name;
+ 	u->dp_state = state;
+ 	max77705_usbc_dp_wait(u, ret ? MAX77705_DP_KICK_MS :
+ 				       MAX77705_DP_DISCOVER_MS);
+ }
+ 
++/*
++ * The firmware dropped the last request, as a power negotiation came in
++ * between: send it again (usbc.c:3040-3050).
++ */
++static void max77705_usbc_dp_resend(struct max77705_usbc *u)
++{
++	if (u->dp_state != MAX77705_DP_DISCOVER &&
++	    u->dp_state != MAX77705_DP_ENTER &&
++	    u->dp_state != MAX77705_DP_CONFIGURE)
++		return;
++
++	if (u->ccstat != MAX77705_CC_SINK || !u->dp_req ||
++	    u->dp_resends >= MAX77705_DP_RESENDS)
++		return;
++
++	u->dp_resends++;
++	max77705_usbc_log(u, "DP %s again", u->dp_req);
++	max77705_usbc_dp_request(u, u->dp_req, u->dp_state);
++}
++
+ static void max77705_usbc_dp_kick_work(struct work_struct *work)
+ {
+ 	struct max77705_usbc *u = container_of(to_delayed_work(work),
+@@ -1923,6 +1950,10 @@ static void max77705_usbc_dp_event(struct max77705_usbc *u,
+ 	if (!u->hpd || !u->partner)
+ 		return;
+ 
++	if ((ev->uic & MAX77705_UIC_SYSMSG) &&
++	    ev->sysmsg == MAX77705_SYSMSG_POWER_NEGO)
++		max77705_usbc_dp_resend(u);
++
+ 	max77705_usbc_dp_kick(u);
+ 
+ 	if ((ev->vdm & MAX77705_VDM_DISCOVER_MODES) &&
+-- 
+2.43.0
+
