@@ -20,7 +20,7 @@ It is only for the SM-T970, the Wi-Fi model, also called gts7xlwifi. Not for the
 - Words in <POINTED BRACKETS> are yours to replace, brackets included.
 - "Tested" means it ran on our tablet. "Tested before v7.4" means it ran with an older kernel and nobody repeated it since. "Not tested" means exactly that.
 
-Date of this guide: 23 December 2026. Kernel: Linux v7.4, 7.4.0-gts7xl-1.
+Date of this guide: 23 December 2026. Kernel: Linux v7.4. What is tested here ran with 7.4.0-gts7xl-1. The next one, 7.4.0-gts7xl-2, has not run on a tablet yet. It is in 9.6.
 
 **Chapters**
 
@@ -76,7 +76,7 @@ Doesn't work:
 
 - Fingerprint reader
 - 45 W charging
-- Android apps. See chapter 21.
+- Android apps. 7.4.0-gts7xl-1 lacks the part they need. See chapter 21.
 
 ## 2. What you need
 
@@ -871,7 +871,7 @@ If a command waits with a lone > sign, the paste was cut off. Press CTRL and c, 
 
 The kernel of the package in 3.6 is old. Build the current one on the PC. This is Linux v7.4 with the patches of this project. On our tablet it passed a write test of 8 GB without a hang. The way back is kept.
 
-Tested: building, installing, starting v7.4, and the write test. Not tested: installing it on top of the exact package from 3.6.
+Tested: building, installing, starting v7.4, and the write test, all with 7.4.0-gts7xl-1. That is the kernel 9.1 to 9.5 give you. Not tested: installing it on top of the exact package from 3.6. The next kernel, 7.4.0-gts7xl-2, is in 9.6. Nothing of it has run on a tablet.
 
 ### 9.1 Prepare the PC
 
@@ -994,6 +994,79 @@ If you hold Volume Up at power on, a rescue mode opens. It can roll back install
 **That screen can erase the tablet.** If you see a screen named "Rescue" or "Galaxy Tab S7+ Linux installer", tap Reboot. Never tap "Install again (erases everything)" or "Erase and install". They lead to a new installation, and that erases Linux and all your files.
 
 If you see no Reboot button, hold Volume Down and Power for about 10 seconds.
+
+### 9.6 The next kernel: 7.4.0-gts7xl-2
+
+Not tested: nothing of this kernel has run on a tablet. It was built on a PC, and a program checked its boot image. Do 9.1 to 9.4 first, so that a tested kernel is the way back.
+
+What it adds to 7.4.0-gts7xl-1:
+
+- The part Android apps need, called binder. See [waydroid-droidloom.md](waydroid-droidloom.md).
+- Fixes for screens at a hub that stay dark after you plug them in again (chapter 18).
+- Fixes for sound, cameras, the video decoder and the display, for faults that are rare or that we never saw.
+- Drivers for more controllers, wheels, keyboards, headsets and disc drives.
+
+The download of 9.1 builds 7.4.0-gts7xl-1. This kernel needs a newer version of the project, c1cdb45, in a folder of its own.
+
+On the PC:
+
+```
+mkdir -p ~/gts7xl-2 
+```
+
+On the PC:
+
+```
+curl -fL -o ~/gts7xl-2.tar.gz https://github.com/PunkUnity/gts7xl-mainline/archive/c1cdb45.tar.gz 
+```
+
+If it says 404, that version is not published yet. Stop here.
+
+On the PC:
+
+```
+tar -xzf ~/gts7xl-2.tar.gz -C ~/gts7xl-2 --strip-components=1 
+```
+
+You should see: nothing.
+
+On the PC:
+
+```
+grep ^BUILD= ~/gts7xl-2/config/linux.version 
+```
+
+You should see: BUILD=2
+
+The tablet must be on, in the Wi-Fi, and charged to at least 30 percent. On the PC:
+
+```
+bash ~/gts7xl-2/tools/build-kernel.sh ~/tabkernel user@<TABLET-ADDRESS> 
+```
+
+It goes as in 9.2, with these differences:
+
+1. This once it also downloads Rust, 245 MB. The line "downloading Rust from kernel.org" stands still until that is done, which can take minutes.
+2. Then it says "making bindgen, one or two minutes".
+3. It compiles what changed and puts all modules together again. Nobody measured that on a fast PC yet. Count on about as long as the first build.
+4. The folder ~/tabkernel grows by about 1.5 GB.
+5. It copies about 52 MB to the tablet.
+
+You should see at the end: INSTALL-PASSED and "Now restart the tablet".
+
+Restart as in 9.3. The line about the running kernel must say 7.4.0-gts7xl-2.
+
+On the tablet:
+
+```
+grep binder /proc/filesystems 
+```
+
+You should see: nodev binder
+
+Then do the write test (9.4). What else to try, and what to compare with the old kernel, is in [testing.md](testing.md), "Build 2".
+
+If you don't like it: 9.5. The way back is then 7.4.0-gts7xl-1.
 
 ## 10. Updates with pacman, and what is locked
 
@@ -1528,7 +1601,7 @@ Don't do this with a card that a phone or camera should read. They can't read ex
 
 ## 18. HDMI through a hub
 
-Up to 4K at 60 Hz, with sound. Tested before v7.4. With v7.4 nobody has looked at a picture yet.
+Up to 4K at 60 Hz, with sound. Tested before v7.4. With v7.4 nobody has looked at a picture yet. 7.4.0-gts7xl-2 (9.6) has fixes for hubs that stay dark when you plug them in again. They were only tried in a simulation on a PC.
 
 You need a USB-C hub with HDMI and a charging port (PD), and a charger. Without the charger there is no picture.
 
@@ -1548,6 +1621,24 @@ If the picture stays black:
 4. Try another input at the screen.
 
 Some hubs need that every time you plug them in again. Never plug the charger in while the hub is already running from the tablet.
+
+With 7.4.0-gts7xl-2 (9.6), a report shows how far it got. Not tested on the tablet yet. Leave the hub plugged in and don't restart. The script is newer than the tools of 7.5, so get it by itself.
+
+On the tablet:
+
+```
+curl -fL -o ~/screen-report.sh https://raw.githubusercontent.com/PunkUnity/gts7xl-mainline/c1cdb45616255e841ac817cf1f6de8680fe48027/tools/screen-report.sh 
+```
+
+If it says 404, that version of the project is not published yet.
+
+On the tablet:
+
+```
+bash ~/screen-report.sh 
+```
+
+It asks for your password. You should see at the end: SCREEN-REPORT-DONE. The text is also in the file screen-report.txt in your home folder. With 7.4.0-gts7xl-1 it works too, but shows less: the list "USB-C steps" is missing.
 
 For sound on the TV, choose HDMI as the output in the sound settings.
 
@@ -1719,8 +1810,9 @@ Known problems are in [NOTES.md](../NOTES.md) and [TODO.md](../TODO.md).
 Not finished. Don't try these with this guide.
 
 - Kernel updates through pacman: being prepared. Until then, chapter 9.
-- Waydroid (Android apps): worked up to v7.3, not since v7.4, because the kernel lacks a part called binder.
-- DroidLoom (Android apps, from the makers of Denial): needs the same part.
+- Waydroid (Android apps): worked up to v7.3, not with 7.4.0-gts7xl-1, because that kernel lacks a part called binder. 7.4.0-gts7xl-2 (9.6) has it again. Waydroid itself was not tried with it yet.
+- DroidLoom (Android apps, from the makers of Denial): needs the same part. Never tried on this tablet.
+- The steps for both are written down in [waydroid-droidloom.md](waydroid-droidloom.md). Nothing of them ran on a tablet.
 - HDMI without a charger: not possible yet.
 - USB 3: not working yet, all USB runs at USB 2.0 speed.
 
