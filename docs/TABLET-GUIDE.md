@@ -997,7 +997,7 @@ If you see no Reboot button, hold Volume Down and Power for about 10 seconds.
 
 ### 9.6 The next kernel: 7.4.0-gts7xl-2
 
-Not tested: nothing of this kernel has run on a tablet. It was built on a PC, and a program checked its boot image. Do 9.1 to 9.4 first, so that a tested kernel is the way back.
+Not tested: nothing of this kernel has run on a tablet. It was built on a PC, a program checked its boot image, and it was installed and started in an emulator that has none of the tablet's chips. Do 9.1 to 9.4 first, so that a tested kernel is the way back.
 
 What it adds to 7.4.0-gts7xl-1:
 
@@ -1033,7 +1033,7 @@ You should see: nothing.
 On the PC:
 
 ```
-grep ^BUILD= ~/gts7xl-2/config/linux.version 
+grep BUILD= ~/gts7xl-2/config/linux.version 
 ```
 
 You should see: BUILD=2

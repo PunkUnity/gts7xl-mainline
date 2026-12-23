@@ -4,7 +4,7 @@ Both run Android on this kernel. Waydroid is Android 13, DroidLoom (by the Denia
 
 Start with Waydroid. It ran on this tablet up to Linux 7.3, plays straight into PulseAudio, and nothing of it starts by itself. If it works, the kernel is right, and a problem in DroidLoom is DroidLoom's. DroidLoom is new here: it needs a bridge for sound, and an open bug (its issue 184) shows broken icons and text on a related Adreno.
 
-State on 2026-12-23. Not tested: nothing of this page ran on the tablet, and no Android was started anywhere. Tested in a virtual machine on a PC, with a kernel that had our binder patches (0121-0124) but not the rest of 7.4.0-gts7xl-2: binder, and Waydroid's container, network, stop and removal, with a small stand-in instead of Android. The DroidLoom steps come from reading its source (release 70). Open: picture, speed, sound, touch, rotation, controller, Play Store, memory.
+State on 2026-12-23. Not tested: nothing of this page ran on the tablet, and no Android was started anywhere. Tested in a virtual machine on a PC, with a kernel that had our binder patches (0121-0124) but not the rest of 7.4.0-gts7xl-2: Waydroid's container, network, stop and removal, with a small stand-in instead of Android. Binder itself was also tested with the finished 7.4.0-gts7xl-2, in an emulator. The DroidLoom steps come from reading its source (release 70). Open: picture, speed, sound, touch, rotation, controller, Play Store, memory.
 
 How to read this page:
 

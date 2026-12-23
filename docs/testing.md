@@ -5,7 +5,7 @@ Tests for the tablet, one section each. This page replaces `PANEL-TEST.md`, `TES
 Where things stand:
 
 - After a new kernel: the first four tests passed on v7.4 (7.4.0-gts7xl-1), the last ones are open.
-- Build 2 (7.4.0-gts7xl-2): nothing run yet.
+- Build 2 (7.4.0-gts7xl-2): nothing run on the tablet yet.
 - Clock across reboots: confirmed 2026-11-08. The optional patch is untested.
 - Sensors: confirmed 2026-11-08, magnetometer calibration 2026-12-05.
 - Thermal sensors and throttling: confirmed 2026-11-08.
@@ -51,7 +51,7 @@ Steps 1 to 4 passed on v7.4 (2026-12-23). Not run on v7.4 yet:
 8. Direct charging: a PPS charger, battery below 80 %.
 9. A picture and sound over HDMI, through a hub with its own charger.
 
-## Build 2 (nothing run yet)
+## Build 2 (nothing run on the tablet yet)
 
 What 7.4.0-gts7xl-2 changes, on top of the list above. Before you install it, note two things on the old kernel, or there is nothing to compare with: the frame rate of one game scene after 15 minutes, and this count after a day of use:
 

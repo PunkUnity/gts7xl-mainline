@@ -5,6 +5,31 @@ Open work is in TODO.md, longer pages are listed in docs/README.md.
 
 Patch numbers: entries before 2026-12-06 use the numbers of their day. The move to v7.4-rc5 (2d50e2e) renumbered `linux-patches/`: 0068-0075 are now one lower, 0077-0083 two lower, 0085-0102 three lower. 0076 (UFS lane clocks) and 0084 (drm fence) were dropped. An entry that needs it has a line with today's numbers.
 
+## 2026-12-23: build 2 put together: binder, 10 fixes, screens over USB-C, controllers
+
+Nothing of 7.4.0-gts7xl-2 has run on the tablet. It was built, and installed and started on a pretend tablet in QEMU. It is build 1 plus 40 patches (158 in all, numbers up to 0160) and 55 settings.
+
+- 0121-0124 and Rust: binder, see the entry "binder is back" below.
+- 0125-0128, from mainline: a clock that fails to start in the LPASS is an error now (0125; after that the microphone can stay off until a restart, before it could reset the tablet), false "ready" and "handover" signals of the three DSPs (0126, only if their firmware uses the restart acknowledge; nobody checked), two in the camera driver.
+- 0129-0132, from denialwm/linux-perpetua: vblank counter frozen after screen off (0129), a hang when iris powers down (0130), 24-bit formats of the q6asm sound card that only give noise or near silence (0131, 0132; our sound uses 16 bit).
+- 0133, ours: the GPU votes for memory speed. May gain nothing, because memory possibly runs at its boot speed all the time. Compare the same game scene for 15 minutes before and after; if it is slower afterwards, drop it.
+- 0134, ours, after Perpetua: the bit clock of the four amps stays on until they are paused. It builds on 0103, which turns that clock off at shutdown. Probably ends the "Failed to set mailbox cmd 1" lines. Do not switch the mixer `PRIMARY_TDM_RX_0 Audio Mixer MultiMedia1` off while something plays: the clock then stays on and the ADSP awake until the speakers were used and closed once more. Nothing here does that.
+- 0135-0137 (mainline) and 0140-0144 (ours): DisplayPort. A weak cable falls back to a lower rate, modes are checked against the link that was really trained, and AUX, controller and PHY start clean at each plug. A screen after a failed one no longer stays dark until a restart, in the simulation.
+- 0145-0156, 0158-0160 (ours): USB-C. Lost and crossed requests are repeated, the firmware's queue is cleared on detach as stock does (opcode 0x70), a quick replug is noticed, a hub that is still in DP mode is used as it is, a screen found before the display driver listens is reported again. Details and switches: docs/usbc-dp-research.md, "Build 2".
+- 0138, 0139 and 0157, from mainline: two for controllers and USB input devices, one for the Bluetooth driver.
+- Settings: 51 in config/gaming.config (more controllers, wheels, headsets, keyboards, disc drives, MIDI, internet over a phone's cable) and 4 in gts7xl_defconfig (RUST, ANDROID_BINDER_IPC_RUST, USERFAULTFD, CPUSETS_V1). Eight keyboard drivers and SG are built in; the password screen and the installer cannot load modules. INPUT_FF_MEMLESS went from module to built in with them. Nothing that was on in build 1 is off now.
+- Overlaps: the three sets touch no file in common, and no patch is there twice (no subject and no upstream commit appears two times in 0001-0160). Nine files are also touched by older patches, and each new patch was written on top of those: 0157 and 0119 are two different fixes in hci_qca, 0129 and 0118 two in dpu_crtc, 0133 adds the GPU's vote next to the CPUs' of 0104, 0135-0137 and 0141-0143 build on 0116 and 0117. 0142 changes the test that 0116 put into msm_dp_display_unprepare(): the link clocks decide now, not power_on. When a 7.4.y brings 0116 itself, 0142 has to go on top of it again.
+- Proof of the series: all 158 patches apply in order with `git am` to a clean v7.4 (87b69755cfd3), by tools/build-kernel.sh itself. The tree is the same as a three-way merge of the branches the sets come from (git tree 5327d4835e37), and author, date and text of the 40 new commits are the same as on those branches.
+- Left out: GPU deadline boost (heat, no gain measured), USB 3 and 4 lanes, HBR3 as default (`dp_max_link_rate` lets it be tried), Discover Identity while the tablet feeds the hub (jams the mailbox).
+- Built with tools/build-kernel.sh on a PC, without a tablet: BUILD-PASSED, kernel 7.4.0-gts7xl-2. Image 64354816 -> 65419776 bytes, boot image 32555008 -> 32888832 of 71303168 (46 %), kernel package 53470664 -> 53997228 bytes. 1812 modules in the package, 44 new ones; ff-memless is built in now. 25 more built-in drivers: binder, sg, ff-memless and 22 HID ones. tools/check-boot-img.py passed. The log has the same 7 warnings as build 1 (6 double lines in gts7xl_defconfig, one blank line in a patch) and none from a compiler. No folder name of the PC is in the Image.
+- Not a build from zero: 7 min 50 s on 4 cores, on top of the files of the binder kernel, which stood on those of build 1. All files the 36 newest patches change were compiled anew. A second run of the same source linked the kernel anew and gave a boot image 2048 bytes smaller; the numbers above are of that run, the modules were the same.
+- Every line of config/gaming.config is in the final .config (the script checks that), and so is every line of gts7xl_defconfig but one: `CONFIG_HID_MAGICMOUSE=y`, which a later line of the same file sets to m. That was so in build 1.
+- The bindgen step of build-kernel.sh was run with a home folder whose `.cargo/config.toml` names a compiler wrapper and a linker that do not exist, and with RUSTC_WRAPPER, RUSTFLAGS and CARGO_BUILD_* set to nonsense: bindgen 0.73.2 was made, nothing stayed in /var/tmp. The same settings stop a build below the home folder at once.
+- Pretend tablet (QEMU with the tablet's partition numbers, an Arch Linux ARM root and ssh, started with whatever kernel is on its boot partition): the one command `build-kernel.sh <folder> user@tablet` built, copied and installed, INSTALL-PASSED. After the restart: 7.4.0-gts7xl-2, `install-kernel.sh after` ends with DONE, oops 0, taint 0, no failed service. `nodev binder` is in /proc/filesystems, binderfs mounts, and the binder test of the entry below passed for 40 s (78383 calls, 1516 programs killed in the middle, taint 0). Nine of the new modules load, /dev/sg0 is there. `install-kernel.sh back` said BACK-PASSED, and the next start ran the kernel from before.
+- QEMU has none of the tablet's chips. So not tested: display, touch, sound, Wi-Fi, Bluetooth, GPU, USB-C, the DSPs, and with them almost everything the 36 newest patches change. Also not tested: a build from zero, a build on CachyOS, the GitHub workflow.
+- On the tablet the way back after installing is 7.4.0-gts7xl-1 (`install-kernel.sh back`, or boot-prev.img in the recovery).
+- Tests for the tablet: docs/testing.md, "Build 2". Android apps: docs/waydroid-droidloom.md, written from source and a virtual machine, not run.
+
 ## 2026-12-23: corrections to these notes
 
 Read against this repository at ec80155. Nothing new was run on the tablet. The corrections are now where they belong: patch numbers in the entries below, README.md and docs/, old lines in docs/display.md, docs/sensors.md, docs/suspend-drain.md and TODO.md. The test for ramoops is in docs/testing.md. Left over:
@@ -23,7 +48,6 @@ Read against this repository at ec80155. Nothing new was run on the tablet. The 
 ## 2026-12-23: in progress, no results yet
 
 - A pacman source for our kernel builds is being prepared. The v7.4 kernel now on the tablet came from tools/build-kernel.sh.
-- Perpetua's patches (denialwm/linux-perpetua, 7.3) are being read for fixes that fit this tablet. Not finished.
 
 ## 2026-12-23: binder is back, in Rust (build 2)
 

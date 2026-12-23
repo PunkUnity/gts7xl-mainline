@@ -10,6 +10,8 @@ Last updated 2026-12-23. Open work only, most important first. What works is in 
 
 Steps for each: [docs/testing.md](docs/testing.md).
 
+- [ ] 7.4.0-gts7xl-2: install it, then the list "Build 2" there: screens over USB-C, speakers, GPU memory vote, video decoder, cameras, keyboards at the password screen
+
 - [ ] Screen off and on 50 times (HZ=1000, 0075)
 - [ ] `systemctl poweroff` stays off (0107; the restart is confirmed)
 - [ ] Suspend, direct charging and the HDMI picture: last seen working on 7.4-rc5 or before
@@ -21,10 +23,11 @@ Steps for each: [docs/testing.md](docs/testing.md).
 
 - [ ] 0075 enables a clock inside the DSI PHY's runtime callbacks, which upstream calls unsafe: swap it for 5d803e181196, then the screen test above
 - [ ] MGLRU: turn it on again when 7.4.y has the fix for its cgroup livelock (9104a488e4d1)
-- [ ] 0110-0120 leave with the 7.4.y or 7.5 that has them; drop 0102 and 0104 at 7.5
+- [ ] 0110-0128, 0135-0139 and 0157 leave with the 7.4.y or 7.5 that has them; drop 0102 and 0104 at 7.5
 - [ ] Look at 7.4.1 or 7.5-rc1: the UFS, SCSI, ext4, clk, remoteproc and power supply pulls were not in yet
 - [ ] taint 512 at every start: which display clock is turned off twice when the DSI PHY registers its PLL (clk.c:1259 and 1118)
-- [ ] Read Perpetua's patches (7.3) for fixes that fit this tablet
+- [ ] GPU fence deadline boost (Perpetua 9e4938f392c4, 4ab495dc135d): only in a build of its own, after 0133 is measured
+- [ ] Leftover DSC blocks with the panel off, runtime PM of the DP aux bridge (554794285b00): after the first tests with a screen
 - [ ] Remove the unneeded link changes, then try sending the `msm` patch upstream
 - [ ] Retest GPU zap without the dynamic buffer hack, now that the memory map is right
 
@@ -54,14 +57,14 @@ Steps for each: [docs/testing.md](docs/testing.md).
 - [ ] USB-C: tray app (`org.gts7xl.usbmode`) check in Plasma; manual role swap (op 0x37) not done
 - [ ] USB 3 on pin D: dwc3 built in, QMP a module, so dwc3 times out on deferred probe
 - [ ] DP: tablet as power source (hub without charger): firmware never discovers, Discover Identity jams the mailbox
-- [ ] DP: hub sometimes needs a power cycle after a tablet-side replug (phone recovers on the same hub)
-- [ ] DP pin C (4 lanes): AUX fails after the QMP switches to DP-only
+- [ ] DP: hub sometimes needs a power cycle after a tablet-side replug (phone recovers on the same hub). 0135-0160 should end it, the cause is not proven
+- [ ] DP pin C with 4 lanes: AUX fails after the QMP switches to DP-only. 0155 keeps pins C and E at 2 lanes, away from that
 
 ## 5. Sound
 
 - [ ] PulseAudio crashes when bluetoothd stops (use after free in its Bluetooth module, still in upstream master): report it
 - [ ] Plasma's "simultaneous output" may hang the desktop: switch it on again with the speakers present and an SSH shell open
-- [ ] Two of four amps did not take PAUSE when a stream closed (`Failed to set mailbox cmd 1`): do they play again after logging out and in?
+- [ ] Two of four amps did not take PAUSE when a stream closed (`Failed to set mailbox cmd 1`): do they play again after logging out and in? 0134 should end the message
 - [ ] `CAL_AMBIENT` reads back 0, stored value 29; unexplained
 - [ ] Root cause of the old distortion unknown. Now stock gain with the limiter in front, good by ear; S24 made audio barely audible, S16 kept
 - [ ] L5C mic rail is always on; tie it to capture
@@ -78,7 +81,7 @@ Steps for each: [docs/testing.md](docs/testing.md).
 - [ ] Tablet powered off at 2% battery (UPower action); Arch keeps the default
 - [ ] KDE Mobile feels laggy; low priority
 - [ ] Phosh: shell exits with Wayland protocol error 71 after start, at 60Hz and 120Hz; not offered by the installer
-- [ ] Waydroid and DroidLoom: run both on the tablet with 7.4.0-gts7xl-2 or newer. That kernel has binder again
+- [ ] Waydroid and DroidLoom: run both on the tablet with 7.4.0-gts7xl-2 or newer. That kernel has binder again. Steps: `docs/waydroid-droidloom.md`
 
 ## 7. Cameras
 

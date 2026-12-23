@@ -68,10 +68,10 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 | GPS | ✅ | BCM47531 through Broadcom's gpsd in a small Android root built from the tablet's own partitions (`gts7xl-gnss-extract`). `gts7xl-gnss` serves NMEA to GeoClue and powers the chip only while something reads it. First fix in 39 s by a window. Waits for an agent in KDE: the GeoClue demo agent autostarts |
 | Power profiles | ✅ | KDE/GNOME switch through tuned-ppd. `gts7xl-power`: Power Save caps clocks; all profiles step big/prime cores and GPU down when the back (battery thermistor) passes 39/41/46 C; Performance throttles last. Kernel SoC limits unchanged |
 | Charging thermal throttling | ✅ | `gts7xl-charge-control`: ramps down from 38 C battery / 60 C charger, stops at 50 / 80 C (Samsung's limits) |
-| Waydroid, DroidLoom | 🟡 | Android's binder is back since build 2 of v7.4, as the Rust driver with binderfs; tested in QEMU, not on the tablet yet. Waydroid worked up to v7.3 with the same settings for its network (nftables NAT, policy routing, legacy iptables tables): apps and internet at full speed. DroidLoom was never run here |
+| Waydroid, DroidLoom | 🟡 | Android's binder is back since build 2 of v7.4, as the Rust driver with binderfs; tested in QEMU, not on the tablet yet. Waydroid worked up to v7.3 with the same settings for its network (nftables NAT, policy routing, legacy iptables tables): apps and internet at full speed. DroidLoom was never run here. Steps for both, not run yet: `docs/waydroid-droidloom.md` |
 | USB gadget (serial, network) | ✅ | |
 | USB host | ✅ | USB 2.0, automatic roles through the MAX77705 Type-C driver (`max77705_usbc`): OTG VBUS for sticks, hubs and headsets, a charger on a hub charges and keeps host. Tray applet "USB-C" picks the gadget mode. See `docs/usbc-dp-research.md` |
-| DisplayPort over USB-C | 🟡 | HDMI through a USB-C hub with its charger: picture up to 4K60 (2 lanes, pin D) and audio ("HDMI" output), automatic on plug-in, both plug orientations. Some hubs need a power cycle after a replug; no DP when the tablet powers the hub; USB 3 not yet. See `docs/usbc-dp-research.md` |
+| DisplayPort over USB-C | 🟡 | HDMI through a USB-C hub with its charger: picture up to 4K60 (2 lanes, pin D) and audio ("HDMI" output), automatic on plug-in, both plug orientations. Some hubs need a power cycle after a replug; build 2 of v7.4 has fixes for that (0135-0160), tested in a simulation, not on the tablet yet. No DP when the tablet powers the hub; USB 3 not yet. See `docs/usbc-dp-research.md` |
 
 ### Power
 
@@ -145,10 +145,16 @@ Press Power + Vol Up + Vol Down together, release all: reboots to recovery.
 
 ## Layout
 
-- `linux-patches/`: apply to the Linux release in `config/linux.version` (older series are in git history)
+- `linux-patches/`: apply to the Linux release in `config/linux.version` (older series are in git history). The newest:
+  - 0110-0120: fixes from mainline for memory, heat, GPU, display and Bluetooth. On the tablet since 7.4.0-gts7xl-1
+  - 0121-0124: fixes for binder in Rust. These and the ones below are in 7.4.0-gts7xl-2, which has not run on the tablet yet
+  - 0125-0134: clocks, DSP signals, cameras, vblank, video decoder, sound formats, GPU memory vote, speaker clock
+  - 0135-0137, 0140-0144: DisplayPort link and PHY
+  - 0145-0156, 0158-0160: USB-C driver and hot plug
+  - 0138, 0139, 0157: controllers, USB input devices, Bluetooth
 - `config/linux.version`: that release, our build number, and the Rust tools the kernel is built with
 - `config/gts7xl_defconfig`: full kernel configuration
-- `config/gaming.config`: settings for games and controllers on top of it, not tied to this tablet
+- `config/gaming.config`: settings for games, controllers and other things people plug in, on top of it, not tied to this tablet
 - `.github/workflows/build.yml`: manual build of everything, published as a prerelease
 - `rootfs/`: Arch setup, tablet support files, the installer (`stage1`, `stage2`) and packaging
 - `docs/`: one page per part of the hardware, listed in [docs/README.md](docs/README.md)
@@ -160,7 +166,7 @@ Press Power + Vol Up + Vol Down together, release all: reboots to recovery.
 - `twrp-linux/`: TWRP that opens the Linux install (btrfs, LUKS), read-only
 - `android/`: AOSP 17 on the same kernel
 - `modules-repo/`: list of optional module packages
-- `tools/`: build and install the kernel (`build-kernel.sh`), recorders for freezes and stutter, set-up scripts, USB deploy, test programs
+- `tools/`: build and install the kernel (`build-kernel.sh`), recorders for freezes and stutter, a report for screens on USB-C (`screen-report.sh`), sound for DroidLoom's apps (`droidloom-sound.sh`), set-up scripts, USB deploy, test programs
 - `uefi/`: earlier Mu-Silicium attempt, not used; copy over a Mu-Silicium checkout. It needs blobs and a dump of your own device tree, which aren't published because they contain device identifiers
 
 ## Findings
@@ -183,6 +189,7 @@ This port stands on other people's work:
 - **[aaronsb/sm-x800-linux](https://github.com/aaronsb/sm-x800-linux)**: the Galaxy Tab S8+ mainline port. Our `max77705_usbc` Type-C/PD driver started from its MAX77705 driver.
 - **Samsung's GPL kernel source for the SM-T970** ([shezik/samsung-kernel-T970XXS7DXH1](https://github.com/shezik/samsung-kernel-T970XXS7DXH1)) and **[LineageOS android_kernel_samsung_sm8250](https://github.com/LineageOS/android_kernel_samsung_sm8250)**: device trees, voltages, panel sequences and the protocols behind the touchscreen, S Pen, pogo keyboard, amplifier and USB-C drivers.
 - **[agcarbajo/postmarketos-galaxy-tab-s9-ultra](https://github.com/agcarbajo/postmarketos-galaxy-tab-s9-ultra)**: the Tab S9 Ultra port; its built-in display stack showed the way to a clean boot handoff.
+- **[denialwm/linux-perpetua](https://github.com/denialwm/linux-perpetua)** (Doctor Logix, Martin Farias): fixes for vblank, the video decoder and the sound card (0129-0132), and the idea behind 0134.
 - **[portare-ch/portareos](https://github.com/portare-ch/portareos)** (with Armada's SM8550 sleep fixes): their suspend investigation guides our deep-sleep work.
 - **[v4l2loopback](https://github.com/v4l2loopback/v4l2loopback)**: the webcam device behind `gts7xl-webcam`.
 - **[linux-firmware](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git)**: GPU, Wi-Fi and Bluetooth firmware. Other firmware comes from the tablet's own partitions at runtime, except the Android port's speaker blobs below.
