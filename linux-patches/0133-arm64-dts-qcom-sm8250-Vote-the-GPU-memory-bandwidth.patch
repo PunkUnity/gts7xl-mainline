@@ -1,0 +1,102 @@
+From 84f75d73a845349caea834940deee43f8303cfb9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 18:40:45 +0000
+Subject: [PATCH] arm64: dts: qcom: sm8250: Vote the GPU memory bandwidth
+
+The SM8250 GPU never asks for DDR bandwidth. On A650 the GMU gets a DDR
+table with only an "off" entry (a650_build_bw_table()), so the driver
+leaves the vote to the OPP core, and the OPP core votes only when the GPU
+has an interconnect path and its OPPs carry a bandwidth. sm8250.dtsi has
+neither, so memory speed depends on what the CPUs, the display and the
+bandwidth monitors ask for.
+
+Add the GPU's path to DDR and give each OPP the peak bandwidth of
+Qualcomm's GPU tables for this SoC (kona-gpu.dtsi and kona-v2-gpu.dtsi,
+LPDDR5): 2736 MHz from 587 MHz up, 1555 MHz from 400 to 525 MHz and
+451 MHz at 305 MHz, four bytes per transfer. A tablet with LPDDR4X tops
+out at its own highest step. Speed bin 3 votes the top step already at
+525 MHz downstream; it shares the OPP with the other bins here and gets
+1555 MHz.
+
+The vote drops to zero when the GPU suspends, as a6xx_gmu_stop() clears
+the OPP.
+
+Same change as upstream commit 048a28a68999 ("arm64: dts: qcom: sm8350:
+Vote the GPU memory bandwidth"); ROCKNIX ships the same path for SM8250
+handhelds. Not measured on the SM-T970 yet: memory may already run fast
+there, because the boot-time interconnect votes are likely never dropped.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_019BJLE5y8uADnfinn9dQjNR
+---
+ arch/arm64/boot/dts/qcom/sm8250.dtsi | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8250.dtsi b/arch/arm64/boot/dts/qcom/sm8250.dtsi
+index d68485d09d..5ff2f69761 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm8250.dtsi
+@@ -2943,6 +2943,10 @@
+ 
+ 			iommus = <&adreno_smmu 0 0x401>;
+ 
++			interconnects = <&gem_noc MASTER_GRAPHICS_3D QCOM_ICC_TAG_ALWAYS
++					 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ALWAYS>;
++			interconnect-names = "gfx-mem";
++
+ 			operating-points-v2 = <&gpu_opp_table>;
+ 
+ 			qcom,gmu = <&gmu>;
+@@ -2963,42 +2967,49 @@
+ 				opp-670000000 {
+ 					opp-hz = /bits/ 64 <670000000>;
+ 					opp-level = <RPMH_REGULATOR_LEVEL_NOM_L1>;
++					opp-peak-kBps = <10687500>;
+ 					opp-supported-hw = <0xa>;
+ 				};
+ 
+ 				opp-587000000 {
+ 					opp-hz = /bits/ 64 <587000000>;
+ 					opp-level = <RPMH_REGULATOR_LEVEL_NOM>;
++					opp-peak-kBps = <10687500>;
+ 					opp-supported-hw = <0xb>;
+ 				};
+ 
+ 				opp-525000000 {
+ 					opp-hz = /bits/ 64 <525000000>;
+ 					opp-level = <RPMH_REGULATOR_LEVEL_SVS_L2>;
++					opp-peak-kBps = <6074218>;
+ 					opp-supported-hw = <0xf>;
+ 				};
+ 
+ 				opp-490000000 {
+ 					opp-hz = /bits/ 64 <490000000>;
+ 					opp-level = <RPMH_REGULATOR_LEVEL_SVS_L1>;
++					opp-peak-kBps = <6074218>;
+ 					opp-supported-hw = <0xf>;
+ 				};
+ 
+ 				opp-441600000 {
+ 					opp-hz = /bits/ 64 <441600000>;
+ 					opp-level = <RPMH_REGULATOR_LEVEL_SVS_L0>;
++					opp-peak-kBps = <6074218>;
+ 					opp-supported-hw = <0xf>;
+ 				};
+ 
+ 				opp-400000000 {
+ 					opp-hz = /bits/ 64 <400000000>;
+ 					opp-level = <RPMH_REGULATOR_LEVEL_SVS>;
++					opp-peak-kBps = <6074218>;
+ 					opp-supported-hw = <0xf>;
+ 				};
+ 
+ 				opp-305000000 {
+ 					opp-hz = /bits/ 64 <305000000>;
+ 					opp-level = <RPMH_REGULATOR_LEVEL_LOW_SVS>;
++					opp-peak-kBps = <1761718>;
+ 					opp-supported-hw = <0xf>;
+ 				};
+ 			};
+-- 
+2.43.0
+

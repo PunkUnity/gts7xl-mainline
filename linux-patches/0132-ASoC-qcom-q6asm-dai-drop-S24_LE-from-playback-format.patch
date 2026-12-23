@@ -1,0 +1,53 @@
+From 3c47613cd944dd1724e78bdf87d4b3ea554e8773 Mon Sep 17 00:00:00 2001
+From: Doctor Logix <doctor.logix@gmail.com>
+Date: Mon, 14 Dec 2026 17:54:24 +0100
+Subject: [PATCH] ASoC: qcom: q6asm-dai: drop S24_LE from playback formats
+
+[ From linux-perpetua commit 0c61d30802969ffbef2c095b95a48fa370bbaaf2 ]
+
+ASM_MEDIA_FMT_MULTI_CHANNEL_PCM_V2 with bits_per_sample = 24 expects 24-bit
+playback samples left-justified in the upper 24 bits of each 32-bit word
+(bits 31..8), whereas ALSA SNDRV_PCM_FORMAT_S24_LE packs samples
+right-justified in bits 23..0 (sign-extended in bits 31..24).
+
+Because q6asm-dai advertises SNDRV_PCM_FMTBIT_S24_LE on playback, PipeWire
+prefers S24_32LE over S16LE and the ADSP reads bits 31..8 of sign-extended
+23..0 samples, shifting all playback audio right by 8 bits (-48.16 dB).
+Drop SNDRV_PCM_FMTBIT_S24_LE from the playback hardware and DAI templates
+so playback negotiates S16_LE cleanly, matching the capture fix.
+
+[ gts7xl: commit message wrapped, no code change ]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_019BJLE5y8uADnfinn9dQjNR
+---
+ sound/soc/qcom/qdsp6/q6asm-dai.c | 6 ++----
+ 1 file changed, 2 insertions(+), 4 deletions(-)
+
+diff --git a/sound/soc/qcom/qdsp6/q6asm-dai.c b/sound/soc/qcom/qdsp6/q6asm-dai.c
+index 3209f61e2f..90690cca59 100644
+--- a/sound/soc/qcom/qdsp6/q6asm-dai.c
++++ b/sound/soc/qcom/qdsp6/q6asm-dai.c
+@@ -112,8 +112,7 @@ static const struct snd_pcm_hardware q6asm_dai_hardware_playback = {
+ 				SNDRV_PCM_INFO_NO_REWINDS | SNDRV_PCM_INFO_SYNC_APPLPTR |
+ 				SNDRV_PCM_INFO_INTERLEAVED |
+ 				SNDRV_PCM_INFO_PAUSE | SNDRV_PCM_INFO_RESUME),
+-	.formats =              (SNDRV_PCM_FMTBIT_S16_LE |
+-				SNDRV_PCM_FMTBIT_S24_LE),
++	.formats =              SNDRV_PCM_FMTBIT_S16_LE,
+ 	.rates =                SNDRV_PCM_RATE_8000_192000,
+ 	.rate_min =             8000,
+ 	.rate_max =             192000,
+@@ -138,8 +137,7 @@ static const struct snd_pcm_hardware q6asm_dai_hardware_playback = {
+ 				  SNDRV_PCM_RATE_96000 |		\
+ 				  SNDRV_PCM_RATE_176400 |		\
+ 				  SNDRV_PCM_RATE_192000),		\
+-			.formats = (SNDRV_PCM_FMTBIT_S16_LE |		\
+-					SNDRV_PCM_FMTBIT_S24_LE),	\
++			.formats = SNDRV_PCM_FMTBIT_S16_LE,		\
+ 			.channels_min = 1,				\
+ 			.channels_max = 8,				\
+ 			.rate_min =     8000,				\
+-- 
+2.43.0
+

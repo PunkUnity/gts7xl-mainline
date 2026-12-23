@@ -1,0 +1,187 @@
+From e23b7f88827508dfc94c2ea8463e5c9c4ff757a4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 18:41:07 +0000
+Subject: [PATCH] ASoC: qcom: sm8250: keep the TDM bit clock on until the amps
+ are off
+
+[ Based on linux-perpetua commits
+  526db28166e2a86dc9096a2bfb2fd209abea6abf and
+  4acd0435a42dc803f238c0ed9473db65c71f83b4 by Doctor Logix ]
+
+The CS35L41 amps run their PLL and DSP from the Primary TDM bit clock.
+When a stream closes, dpcm_fe_dai_shutdown() first shuts the back end
+down, where sm8250_snd_shutdown() turns that clock off, and only then
+sends the DAPM stream stop event that powers the amps down. The amps' DSPs
+get the PAUSE command without a clock. That is the likely, but not proven,
+reason for
+
+  cs35l41 11-0040: Failed to set mailbox cmd 1 (status 0)
+
+on the SM-T970, where two of the four amps did not take the command in
+time.
+
+Make the bit clock a DAPM supply of the TDM playback path as well, and
+turn it off when neither the stream nor DAPM needs it. DAPM powers supplies
+down last, after the amps' output drivers. A stream that is opened and
+closed without playing still turns the clock off at shutdown, so the ADSP
+can sleep as before. If the DAPM part cannot be set up, warn and let the
+stream alone control the clock, as it does today.
+
+The two Perpetua commits do this for two amps on the Tertiary TDM port.
+This version is for the Primary TDM port and adds a lock, because the PCM
+and DAPM callbacks do not run under a common one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_019BJLE5y8uADnfinn9dQjNR
+---
+ sound/soc/qcom/sm8250.c | 89 +++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 86 insertions(+), 3 deletions(-)
+
+diff --git a/sound/soc/qcom/sm8250.c b/sound/soc/qcom/sm8250.c
+index d0028b4c27..3d04aee497 100644
+--- a/sound/soc/qcom/sm8250.c
++++ b/sound/soc/qcom/sm8250.c
+@@ -3,6 +3,7 @@
+ 
+ #include <dt-bindings/sound/qcom,q6afe.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/platform_device.h>
+ #include <linux/interrupt.h>
+ #include <sound/cs35l41.h>
+@@ -31,13 +32,89 @@ struct sm8250_snd_data {
+ 	bool usb_offload_jack_setup;
+ 	struct snd_soc_jack dp_jack;
+ 	bool jack_setup;
++	/* Users of the Primary TDM bit clock: the PCM and the amps' DAPM path */
++	struct mutex tdm_clk_lock;
++	struct snd_soc_dai *tdm_cpu_dai;
++	bool tdm_stream_on;
++	bool tdm_dapm_on;
++	bool tdm_clk_on;
+ };
+ 
++/*
++ * The amps' PLLs and DSPs run from the TDM bit clock, and DAPM only powers
++ * them down after the back end was shut down. So keep the clock on until
++ * neither the stream nor the DAPM path needs it.
++ */
++static int sm8250_tdm_clk_update(struct sm8250_snd_data *data, bool *user, bool on)
++{
++	bool enable;
++	int ret;
++
++	guard(mutex)(&data->tdm_clk_lock);
++
++	*user = on;
++	enable = data->tdm_stream_on || data->tdm_dapm_on;
++	if (enable == data->tdm_clk_on)
++		return 0;
++
++	ret = snd_soc_dai_set_sysclk(data->tdm_cpu_dai, Q6AFE_LPASS_CLK_ID_PRI_TDM_IBIT,
++				     enable ? TDM_BCLK_RATE : 0, SNDRV_PCM_STREAM_PLAYBACK);
++	/* A DSP that did not take the "off" may have restarted: set it again next time */
++	if (!ret || !enable)
++		data->tdm_clk_on = enable;
++
++	return ret;
++}
++
++static int sm8250_tdm_clk_event(struct snd_soc_dapm_widget *w,
++				struct snd_kcontrol *kcontrol, int event)
++{
++	struct snd_soc_card *card = snd_soc_dapm_to_card(w->dapm);
++	struct sm8250_snd_data *data = snd_soc_card_get_drvdata(card);
++
++	return sm8250_tdm_clk_update(data, &data->tdm_dapm_on,
++				     SND_SOC_DAPM_EVENT_ON(event));
++}
++
++static const struct snd_soc_dapm_widget sm8250_tdm_widgets[] = {
++	SND_SOC_DAPM_SUPPLY("PRI_TDM_CLK", SND_SOC_NOPM, 0, 0, sm8250_tdm_clk_event,
++			    SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
++};
++
++static const struct snd_soc_dapm_route sm8250_tdm_routes[] = {
++	{ "Primary TDM0 Playback", NULL, "PRI_TDM_CLK" },
++};
++
++static void sm8250_tdm_init(struct snd_soc_pcm_runtime *rtd, struct sm8250_snd_data *data)
++{
++	struct snd_soc_dapm_context *dapm = snd_soc_card_to_dapm(rtd->card);
++	int ret;
++
++	/* The card can be bound again after the ADSP restarted: start afresh */
++	data->tdm_cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
++	data->tdm_stream_on = false;
++	data->tdm_dapm_on = false;
++	data->tdm_clk_on = false;
++
++	ret = snd_soc_dapm_new_controls(dapm, sm8250_tdm_widgets,
++					ARRAY_SIZE(sm8250_tdm_widgets));
++	if (!ret)
++		ret = snd_soc_dapm_add_routes(dapm, sm8250_tdm_routes,
++					      ARRAY_SIZE(sm8250_tdm_routes));
++
++	/* The stream alone then controls the clock, which is enough to play */
++	if (ret)
++		dev_warn(rtd->dev, "TDM bit clock not tied to DAPM: %d\n", ret);
++}
++
+ static int sm8250_snd_init(struct snd_soc_pcm_runtime *rtd)
+ {
+ 	struct sm8250_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
+ 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+ 
++	if (cpu_dai->id == PRIMARY_TDM_RX_0)
++		sm8250_tdm_init(rtd, data);
++
+ 	switch (cpu_dai->id) {
+ 	case DISPLAY_PORT_RX:
+ 		return qcom_snd_dp_jack_setup(rtd, &data->dp_jack, 0);
+@@ -145,14 +222,14 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
+ 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+ 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+ 	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
++	struct sm8250_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
+ 
+ 	switch (cpu_dai->id) {
+ 	case PRIMARY_TDM_RX_0: {
+ 		struct snd_soc_dai *dai;
+ 		int i;
+ 
+-		snd_soc_dai_set_sysclk(cpu_dai, Q6AFE_LPASS_CLK_ID_PRI_TDM_IBIT,
+-				       TDM_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
++		sm8250_tdm_clk_update(data, &data->tdm_stream_on, true);
+ 		for_each_rtd_codec_dais(rtd, i, dai) {
+ 			snd_soc_dai_set_fmt(dai, SND_SOC_DAIFMT_BC_FC | SND_SOC_DAIFMT_NB_NF |
+ 					    SND_SOC_DAIFMT_DSP_A);
+@@ -234,11 +311,13 @@ static void sm8250_snd_shutdown(struct snd_pcm_substream *substream)
+ {
+ 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+ 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
++	struct sm8250_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
+ 	int clk_id, dir = SNDRV_PCM_STREAM_PLAYBACK;
+ 
+ 	switch (cpu_dai->id) {
+ 	case PRIMARY_TDM_RX_0:
+-		clk_id = Q6AFE_LPASS_CLK_ID_PRI_TDM_IBIT;
++		sm8250_tdm_clk_update(data, &data->tdm_stream_on, false);
++		clk_id = 0;
+ 		break;
+ 	case PRIMARY_MI2S_RX:
+ 		clk_id = Q6AFE_LPASS_CLK_ID_PRI_MI2S_IBIT;
+@@ -330,6 +409,10 @@ static int sm8250_platform_probe(struct platform_device *pdev)
+ 	if (!data)
+ 		return -ENOMEM;
+ 
++	ret = devm_mutex_init(dev, &data->tdm_clk_lock);
++	if (ret)
++		return ret;
++
+ 	card->dev = dev;
+ 	dev_set_drvdata(dev, card);
+ 	snd_soc_card_set_drvdata(card, data);
+-- 
+2.43.0
+
