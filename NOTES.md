@@ -7,7 +7,10 @@ Short dated findings, newest first. Status lives in README.md.
 - 7.4.0-gts7xl-1 with 118 patches, built on the PC in 6.5 minutes, installed with tools/build-kernel.sh over a phone hotspot, started at the first try. install-kernel.sh after: oops 0, CmaTotal 32768 kB, slpi, cdsp and adsp running, 12 sensors, 4 amps with firmware, Wi-Fi up, Bluetooth active with uhid, no failed service. Way back: 7.4.0-rc5-gts7xl.
 - 8 GB write test passed on it (tools/ufs-watch.sh, no stall, lowest free memory 72 MB, oops 0).
 - taint 512 has a source now: clk.c:1259 and clk.c:1118 at 1.8 s, once per start. Trace: dsi_phy_driver_probe -> of_clk_add_hw_provider -> clk_core_reparent_orphans_nolock -> __clk_set_parent_after -> clk_core_disable. When the DSI PHY registers its PLL clocks, a display clock that waited for this parent is moved over and turned off once more than it was turned on. The picture works, so it is only a wrong count as far as we can see. Not the runtime suspend of 0075. Open: which clock, and why the count is 0.
-- Not done yet: screen off and on 50 times, restart time with 0107, pacman -Syu.
+- 0107 confirmed: the restart no longer hangs for half a minute.
+- `pacman -Syu` passed (35 packages, mesa 26.3.3), kernel skipped by IgnorePkg. DisableSandbox is out of pacman.conf: downloads work with the sandbox, so Landlock does its job here too.
+- tools/gaming-setup.sh passed: 2.7 GB compressed swap (lz4), ntsync, RetroArch and PPSSPP start with the Performance profile on battery.
+- Not done yet: screen off and on 50 times.
 
 ## 2026-12-23: audit before building v7.4
 
