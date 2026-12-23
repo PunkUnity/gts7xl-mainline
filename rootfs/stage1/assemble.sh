@@ -9,19 +9,20 @@ HERE=$(dirname "$(realpath "$0")")
 ALPINE=https://dl-cdn.alpinelinux.org/alpine/v3.22
 FW=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/ath11k/QCA6390/hw2.0
 FW2=https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/ath11k/QCA6390/hw2.0
+fetch() { curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 "$@"; }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 
 rm -rf "$ROOT/s1" "$ROOT/mods" "$ROOT/lib/firmware/ath11k"
 mkdir -p "$ROOT/s1" "$ROOT/mods" "$ROOT/lib/firmware/ath11k/QCA6390/hw2.0"
 
 # Alpine base
-F=$(curl -fsSL "$ALPINE/releases/aarch64/latest-releases.yaml" | grep -oE 'alpine-minirootfs-[0-9.]+-aarch64\.tar\.gz' | head -1)
-curl -fsSL -o "$T/$F" "$ALPINE/releases/aarch64/$F"
-(cd "$T" && curl -fsSL "$ALPINE/releases/aarch64/$F.sha256" | sha256sum -c - >/dev/null)
+F=$(fetch "$ALPINE/releases/aarch64/latest-releases.yaml" | grep -oE 'alpine-minirootfs-[0-9.]+-aarch64\.tar\.gz' | head -1)
+fetch -o "$T/$F" "$ALPINE/releases/aarch64/$F"
+(cd "$T" && fetch "$ALPINE/releases/aarch64/$F.sha256" | sha256sum -c - >/dev/null)
 tar -xzf "$T/$F" -C "$ROOT/s1" --no-same-owner --exclude='dev/*'
 
 # Wi-Fi tools and what they depend on
-curl -fsSL "$ALPINE/main/aarch64/APKINDEX.tar.gz" | tar -xz -C "$T" APKINDEX
+fetch "$ALPINE/main/aarch64/APKINDEX.tar.gz" | tar -xz -C "$T" APKINDEX
 python3 -I - "$T/APKINDEX" > "$T/pkgs" <<'P'
 import re,sys
 pk={};prov={};cur={}
@@ -44,7 +45,7 @@ for w in ('wpa_supplicant','iw','ca-certificates-bundle','btrfs-progs','cryptset
 for n in seen: print(f"{n}-{pk[n]['V']}.apk")
 P
 while read -r p; do
-	curl -fsSL -o "$T/$p" "$ALPINE/main/aarch64/$p"
+	fetch -o "$T/$p" "$ALPINE/main/aarch64/$p"
 	tar -xzf "$T/$p" -C "$ROOT/s1" --no-same-owner --exclude='.SIGN*' --exclude='.PKGINFO' \
 		--exclude='.pre-*' --exclude='.post-*' --exclude='.trigger' 2>/dev/null
 done < "$T/pkgs"
