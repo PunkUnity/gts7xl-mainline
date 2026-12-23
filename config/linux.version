@@ -2,4 +2,12 @@
 # Raise BUILD when patches or settings change. A new release starts at 1 again.
 KERNEL_TAG=v7.4
 KERNEL_COMMIT=87b69755cfd30f028f8f8822a7f1ea88036f7d88
-BUILD=1
+BUILD=2
+# The Rust tools for it: what https://www.kernel.org/pub/tools/llvm/rust/ names for this
+# release (rustc, its source and libclang in one file), and bindgen from crates.io. The
+# crate's Cargo.lock holds the checksums of everything bindgen is made of.
+# v7.4 wants rustc 1.85 and bindgen 0.71.1 or newer, with this libclang bindgen 0.72.1
+RUST_NAME=llvm-23.1.8-rust-1.100.1-x86_64
+RUST_SHA=92b35c974e4c019b867cecf157789bf8b36d64ab593d66621ab3ef0599e16d56
+BINDGEN_VERSION=0.73.2
+BINDGEN_SHA=5622e043625b6d1f32c84f53699690a44d1419e657879de26eb252699f5ebb7c

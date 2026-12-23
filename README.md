@@ -68,7 +68,7 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 | GPS | ✅ | BCM47531 through Broadcom's gpsd in a small Android root built from the tablet's own partitions (`gts7xl-gnss-extract`). `gts7xl-gnss` serves NMEA to GeoClue and powers the chip only while something reads it. First fix in 39 s by a window. Waits for an agent in KDE: the GeoClue demo agent autostarts |
 | Power profiles | ✅ | KDE/GNOME switch through tuned-ppd. `gts7xl-power`: Power Save caps clocks; all profiles step big/prime cores and GPU down when the back (battery thermistor) passes 39/41/46 C; Performance throttles last. Kernel SoC limits unchanged |
 | Charging thermal throttling | ✅ | `gts7xl-charge-control`: ramps down from 38 C battery / 60 C charger, stops at 50 / 80 C (Samsung's limits) |
-| Waydroid | 🟡 | Worked up to v7.3. No binder since v7.4, which dropped the C driver; the Rust one needs CONFIG_RUST and a Rust toolchain in the build. Before that: binder via binderfs, PSI, nftables NAT, and what Android's netd needs (policy routing, legacy iptables tables): apps and internet at full speed |
+| Waydroid, DroidLoom | 🟡 | Android's binder is back since build 2 of v7.4, as the Rust driver with binderfs; tested in QEMU, not on the tablet yet. Waydroid worked up to v7.3 with the same settings for its network (nftables NAT, policy routing, legacy iptables tables): apps and internet at full speed. DroidLoom was never run here |
 | USB gadget (serial, network) | ✅ | |
 | USB host | ✅ | USB 2.0, automatic roles through the MAX77705 Type-C driver (`max77705_usbc`): OTG VBUS for sticks, hubs and headsets, a charger on a hub charges and keeps host. Tray applet "USB-C" picks the gadget mode. See `docs/usbc-dp-research.md` |
 | DisplayPort over USB-C | 🟡 | HDMI through a USB-C hub with its charger: picture up to 4K60 (2 lanes, pin D) and audio ("HDMI" output), automatic on plug-in, both plug orientations. Some hubs need a power cycle after a replug; no DP when the tablet powers the hub; USB 3 not yet. See `docs/usbc-dp-research.md` |
@@ -146,6 +146,7 @@ Press Power + Vol Up + Vol Down together, release all: reboots to recovery.
 ## Layout
 
 - `linux-patches/`: apply to the Linux release in `config/linux.version` (older series are in git history)
+- `config/linux.version`: that release, our build number, and the Rust tools the kernel is built with
 - `config/gts7xl_defconfig`: full kernel configuration
 - `config/gaming.config`: settings for games and controllers on top of it, not tied to this tablet
 - `.github/workflows/build.yml`: manual build of everything, published as a prerelease

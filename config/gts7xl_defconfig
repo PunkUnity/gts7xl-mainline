@@ -1866,12 +1866,17 @@ CONFIG_HID_APPLE=m
 CONFIG_HID_MAGICMOUSE=m
 CONFIG_SSC_LIGHT_BRIDGE=m
 CONFIG_SSC_MOTION_BRIDGE=m
-# Waydroid: binder through binderfs, PSI for Android's lmkd, NAT for its network
-# v7.4 dropped the C binder; ANDROID_BINDER_IPC_RUST needs CONFIG_RUST and a
-# Rust toolchain in the build, so Waydroid has no binder until then
-CONFIG_ANDROID_BINDER_IPC=y
-CONFIG_ANDROID_BINDERFS=y
+# Waydroid and DroidLoom: binder, PSI for Android's lmkd, NAT for their network
+# Since v7.4 binder is written in Rust and binderfs is always part of it. Without the Rust
+# tools in config/linux.version these options vanish without an error. No device exists
+# until a program mounts binderfs and asks for one
+CONFIG_RUST=y
+CONFIG_ANDROID_BINDER_IPC_RUST=y
 CONFIG_ANDROID_BINDER_DEVICES=""
+# Android 17's memory cleanup (ART) is compiled for userfaultfd. DroidLoom sorts apps onto the
+# big and small cores with a cpuset of the old kind, which nothing else here mounts
+CONFIG_USERFAULTFD=y
+CONFIG_CPUSETS_V1=y
 CONFIG_PSI=y
 CONFIG_NF_CONNTRACK=m
 CONFIG_NF_NAT=m

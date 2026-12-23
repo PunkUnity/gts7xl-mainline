@@ -78,7 +78,7 @@ Steps for each: [docs/testing.md](docs/testing.md).
 - [ ] Tablet powered off at 2% battery (UPower action); Arch keeps the default
 - [ ] KDE Mobile feels laggy; low priority
 - [ ] Phosh: shell exits with Wayland protocol error 71 after start, at 60Hz and 120Hz; not offered by the installer
-- [ ] Waydroid: binder in the kernel. v7.4 has only the Rust one (in progress, see `NOTES.md`)
+- [ ] Waydroid and DroidLoom: run both on the tablet with 7.4.0-gts7xl-2 or newer. That kernel has binder again
 
 ## 7. Cameras
 

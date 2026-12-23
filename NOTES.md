@@ -22,9 +22,20 @@ Read against this repository at ec80155. Nothing new was run on the tablet. The 
 
 ## 2026-12-23: in progress, no results yet
 
-- Binder: v7.4 has no C driver. The Rust one needs CONFIG_RUST and a Rust toolchain in the build. It is being added for Waydroid and DroidLoom. gts7xl_defconfig still sets ANDROID_BINDER_IPC and ANDROID_BINDERFS, which v7.4 no longer has.
 - A pacman source for our kernel builds is being prepared. The v7.4 kernel now on the tablet came from tools/build-kernel.sh.
 - Perpetua's patches (denialwm/linux-perpetua, 7.3) are being read for fixes that fit this tablet. Not finished.
+
+## 2026-12-23: binder is back, in Rust (build 2)
+
+- v7.4 has no C binder any more. gts7xl_defconfig now sets RUST, ANDROID_BINDER_IPC_RUST and ANDROID_BINDER_DEVICES="" (devices only through binderfs, as on v7.3). Nothing else was missing for Waydroid 1.6.3 or DroidLoom release 70. Added for speed: USERFAULTFD (the memory cleanup of Android 17 is compiled for it) and CPUSETS_V1 (DroidLoom keeps background apps on the small cores with it). Left out: NETFILTER_XT_TARGET_CHECKSUM (only Waydroid's iptables way needs it; Arch's package uses nftables).
+- Tools, pinned in config/linux.version: kernel.org's LLVM 23.1.8 + Rust 1.100.1 file, the one it names for 7.4 (rustc, rust-src and libclang belong together there), and bindgen 0.73.2 from crates.io, made with that Rust. bindgen's own ready-made files stop at 0.71.1, which is broken with libclang 22 and newer. A PC needs no new package. About 1.4 GB more in the work folder.
+- C stays with Arm GCC 14.2. The kernel's documentation calls GCC with Rust "very experimental" and recommends LLVM; it built without a compiler warning here. Not a build from zero: the C files that did not change came from the build of 7.4.0-gts7xl-1.
+- 0121-0124 are fixes from char-misc-next, not in mainline yet (none of the 12146 commits up to 204d9a62039b fixes the driver): binder files may not be sent through binder (a leak that never ends), two leaks when memory is short, a check in the memory reclaim. They leave with the 7.4.y or 7.5 that has them. Not taken: d511f32baeb1 and 8ec3e496f047 (only when starting the driver fails), eae9eae240c6 (an error number), 2a61666d6d8a and 5813810278a1 (speed).
+- Cost: Image 64354816 -> 65141248 bytes, boot image 32555008 -> 32786432 of 71303168.
+- Tested in QEMU with this very Image: binderfs, six devices, protocol version 8, context manager, calls and answers up to 60000 bytes with checked contents, a file descriptor passed on, death notice, then 60 s with 6 callers, programs killed in the middle of a call, private binderfs mounts and memory taken back all the time. No warning, taint 0. The same for 180 s on a small kernel of the same source with lock checking, poisoned memory and a leak detector: nothing found.
+- Not tested: anything on the tablet, Waydroid and DroidLoom themselves.
+- Rust writes the source folder of its library into panic messages, so build-kernel.sh maps it to /rust; otherwise the PC's user name is in the kernel. build.yml got the same tools; its new step was run by itself, the whole workflow was not.
+- The kernel's command line is fixed (CMDLINE_FORCE): for QEMU, replace that text in a copy of Image.
 
 ## 2026-12-23: v7.4 runs on the tablet
 
