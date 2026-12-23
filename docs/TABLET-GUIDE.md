@@ -575,6 +575,8 @@ You should see: 00, then CHECKED.
 
 If the first or second number is different, don't restart. Install again (6.4).
 
+If the third one is not 00, don't restart. Clear it with the first command in chapter 20, "It always starts OrangeFox". Then check again.
+
 Remove the package. On the PC:
 
 ```
@@ -989,6 +991,10 @@ If the new kernel doesn't start at all (not tested, we never needed it):
 
 If you hold Volume Up at power on, a rescue mode opens. It can roll back installations made with btrfs. Yours is ext4, so there are no saved states. Rescue mode is not tested.
 
+**That screen can erase the tablet.** If you see a screen named "Rescue" or "Galaxy Tab S7+ Linux installer", tap Reboot. Never tap "Install again (erases everything)" or "Erase and install". They lead to a new installation, and that erases Linux and all your files.
+
+If you see no Reboot button, hold Volume Down and Power for about 10 seconds.
+
 ## 10. Updates with pacman, and what is locked
 
 Do chapter 9 first.
@@ -1290,6 +1296,8 @@ On the tablet:
 sudo bash ~/gts7xl-tools/tools/gaming-setup.sh 
 ```
 
+The first run may also update the whole system, without a question. That can take a while. Plug in the charger and don't switch the tablet off.
+
 You should see at the end: GAMING-DONE.
 
 If it says the kernel has no zram or ntsync, or isn't locked: do chapter 9.
@@ -1426,7 +1434,7 @@ To measure it, start a stream. While it runs, over ssh on the tablet:
 bash ~/gts7xl-tools/tools/stream-report.sh 
 ```
 
-After about 20 seconds it says "NOW LEAVE THE STREAM ON THE TABLET". Leave the stream. It ends with STREAM-REPORT-DONE. It changes nothing.
+It asks for the tablet's password, to read the speed of the video chip. You don't see what you type. After about 20 seconds it says "NOW LEAVE THE STREAM ON THE TABLET". Leave the stream. It ends with STREAM-REPORT-DONE. It changes nothing.
 
 ## 16. SD card
 
@@ -1587,6 +1595,8 @@ As long as download mode opens (4.2), the tablet can be saved.
 - OrangeFox, second way: press Power, Volume Up and Volume Down together, then let go of all.
 - Download mode: switch off, then as in 4.2.
 
+If you miss the moment for OrangeFox, Linux starts with Volume Up held. Then a screen named "Rescue" or "Galaxy Tab S7+ Linux installer" can open. Tap Reboot and try again. **Never tap "Install again (erases everything)" or "Erase and install".** That erases Linux and all your files. If you see no Reboot button, force off as above.
+
 ### The tablet hangs
 
 1. Wait 4 minutes. Some hangs end by themselves.
@@ -1609,12 +1619,12 @@ If it hangs while writing much data: do the test in 9.4.
 If you open OrangeFox with the buttons, the tablet remembers that and comes back to it every time. Clear the mark. With OrangeFox open, on the PC:
 
 ```
-adb -d shell dd if=/dev/zero of=/dev/block/by-name/param bs=1 count=1 conv=notrunc 
+adb -d shell dd bs=1 count=1 conv=notrunc if=/dev/zero of=/dev/block/by-name/param 
 ```
 
 You should see: "1+0 records out". It sets one byte to zero, the same as the installer does. This spelling of the command is not tested.
 
-Copy the whole line. "count=1" and "conv=notrunc" must be in it.
+Copy the whole line. "count=1" and "conv=notrunc" must be in it. If the end was cut off, the mark stays as it was. Then the next command does not show 00, and you copy the line again.
 
 Look at it, on the PC:
 
@@ -1688,7 +1698,9 @@ Install the package again over its own files. On the tablet:
 sudo pacman -S --overwrite '*' <PACKAGE> 
 ```
 
-Then run "sudo pacman -Dk" again, until it finds no errors. After that, update as in 10.2. This repair is tested. Use --overwrite only for this.
+Then run "sudo pacman -Dk" again, until it finds no errors. After that, update as in 10.2. Use --overwrite only for this.
+
+This repair worked on our tablet, but there we deleted the broken folder. Moving it away does the same and is safer. That form was tried on a PC only.
 
 ### Ask for help
 
@@ -1718,7 +1730,7 @@ Both erase Linux and all files on the tablet. The Knox fuse stays burned.
 
 Copy your files to the PC first. Then choose:
 
-- **LineageOS:** a clean Android, still updated.
+- **LineageOS:** a clean Android, still updated. Some banking, game and streaming apps refuse to run on it.
 - **Samsung:** Android 13 as it came, no new updates.
 
 There is also an Android 17 on this project's own kernel. See [android/README.md](../android/README.md).
@@ -1738,6 +1750,20 @@ Vbmeta and the unlock are done already, in chapter 4.
 3. Rename the zip to lineage.zip
 4. If you want Google's apps, get MindTheGapps for arm64 and the same Android version, from the link on the official page. Rename it to gapps.zip
 5. Compare the sha256sum of each file with the page.
+
+For the build of 17 December 2026 the numbers are below. A newer build has other numbers. Then only the page is right.
+
+recovery.img:
+
+bf2b4fe5705d4aca4e837a36f09c257fd1fe927fcd474f08851444c78c310566
+
+lineage.zip:
+
+83702ef390364ed6a94d3784073384e5d3d9257c67bdcb72667b71e971b2a8c3
+
+gapps.zip, MindTheGapps 20261127_104311:
+
+3e4cbb79d9b5caf74ebbbfaacf2097a59c48ad9432eaeff4c879842fda3bbd75
 
 On the PC:
 
