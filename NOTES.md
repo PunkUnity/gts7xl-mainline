@@ -2,6 +2,15 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-23: audit before building v7.4
+
+- No v7.4.1 yet, and nothing for 7.4 in the stable queue. All 12146 commits between v7.4 and 204d9a62039b (2026-12-22) were filtered for fixes in code we compile, plus our 107 patches, the settings and the build scripts. Nothing blocks the build.
+- Taken from mainline, authors kept, `[ Upstream commit ... ]` on top: 0110-0112 memory (a lockup in MGLRU, an endless loop and a needless wait when RAM is short), 0113 thermal (state 0 minus 1 became full throttling), 0114-0115 GPU VM_BIND, 0116-0117 DisplayPort with clocks off, 0118 display frame counter, 0119-0120 Bluetooth. They leave again with the 7.4.y or 7.5 that has them. None was seen failing on this tablet.
+- MGLRU is built in but off. Its cgroup removal can livelock under cgroup_mutex while the parent is being reclaimed (9104a488e4d1); the fix needs 7.5's rework. Turning it off afterwards needs the same lock, so it is no rescue. Turn it on again when 7.4.y has the fix.
+- 0075 enables a clock inside the DSI PHY's runtime callbacks, which upstream calls unsafe (5d803e181196 replaces it). No path that deadlocks was found here, and the replacement never ran on this tablet: swap it once 7.4 runs, then screen off and on 50 times.
+- 0102 and 0104 are in mainline: drop them at 7.5. The merge window is open and the UFS, SCSI, ext4, clk, remoteproc and power supply pulls were not in yet: look again at 7.4.1 or 7.5-rc1.
+- Not in this kernel: the iris patches for Hestia. The video clock during a stream has to be measured first (tools/stream-report.sh).
+
 ## 2026-12-23: Hestia streams, but stutters
 
 - First stream from the PC over the home network: paired, picture up, the controller is connected. Wukong's benchmark ran for two minutes with visible stutter.
@@ -27,8 +36,8 @@ Short dated findings, newest first. Status lives in README.md.
 - 0107: pca9468 dereferenced NULL in its shutdown callback at every restart and power-off (client data never set). From the code, not caught in a log: check that `systemctl poweroff` stays off and that a restart is about 30 s quicker.
 - 0108: touch gives up at the first failed read after its reset, which HZ=1000 makes a little more likely. 0109: joydev made the sensor daemon's accelerometer js0. Neither seen on hardware.
 - gaming.config leaves UCLAMP_TASK out: with it on, rt.c sends every realtime thread to the one core with full capacity, also when nobody uses uclamp.
-- Still open in v7.4: Bluetooth can fail after resume because the in-band sleep state survives power off (upstream 7e01671593, not in 7.4). Only matters once sleep works.
-- After installing: 8 GB write test (MGLRU is a new path here, `echo n > /sys/kernel/mm/lru_gen/enabled` turns it off), then screen off and on about 50 times (HZ=1000 shortens the short panel waits by up to 4 ms).
+- Bluetooth can fail after off and quickly on because the in-band sleep state survives power off (upstream 7e01671593, not in 7.4). Taken as 0119.
+- After installing: 8 GB write test (MGLRU is built in but off, see the audit above), then screen off and on about 50 times (HZ=1000 shortens the short panel waits by up to 4 ms).
 
 ## 2026-12-22: Bluetooth LE controllers need UHID
 
