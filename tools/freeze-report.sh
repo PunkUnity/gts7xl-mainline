@@ -20,13 +20,28 @@ on_tablet() {
 	say "tablet: $(uname -r), on for $(awk '{print int($1/60)}' /proc/uptime) minutes, oops $(cat /sys/kernel/oops_count), taint $(cat /proc/sys/kernel/tainted)"
 	t 10 journalctl --list-boots --no-pager | tail -n 3 | sed -E 's/[0-9a-f]{32}//'
 	ls /sys/fs/pstore 2> /dev/null | head
-	for b in -1 0; do
-		[ $b = 0 ] && n=15 || n=30
-		say "kernel, $([ $b = 0 ] && echo 'this start' || echo 'the start before'): what looks wrong"
-		t 20 journalctl -k -b $b --no-pager -o short-monotonic | grep -iE "$W" | grep -vE "$N" | tail -n "$n" | cut -c1-190
+	# The newest start that ended without a proper shutdown is the one that froze
+	F=
+	for b in -1 -2 -3 -4 -5; do
+		t 20 journalctl -b $b --no-pager -n 40 > /tmp/freeze-report.end || break
+		grep -qE 'systemd-(poweroff|reboot|halt)\.service|Reached target.*(Power Off|Reboot)|Shutting down\.' /tmp/freeze-report.end || { F=$b; break; }
 	done
-	say "the last lines before the restart"
-	t 20 journalctl -b -1 --no-pager -o short -n 400 | grep -E ' (kernel|pulseaudio|kwin_wayland|plasmashell|systemd|retroarch|gts7xl[^ ]*|tuned|sddm[^ ]*)(\[[0-9]+\])?: ' | tail -n 15 | cut -d' ' -f1-3,5- | cut -c1-190
+	rm -f /tmp/freeze-report.end
+	if [ -z "$F" ]; then say "no start without a proper shutdown found"; else
+		say "the start that froze ($F): what looks wrong in the kernel"
+		t 20 journalctl -k -b "$F" --no-pager -o short -n 3000 | grep -iE "$W" | grep -vE "$N|DSP1: |Calibration" | cut -d' ' -f1-3,6- | tail -n 30 | cut -c1-190
+		say "its last 45 lines, all programs"
+		t 20 journalctl -b "$F" --no-pager -o short -n 1500 | grep -vE 'sshd|sudo|NetworkManager|wpa_supplicant|tailscaled|audit' | cut -d' ' -f1-3,5- | tail -n 45 | cut -c1-190
+		say "its sound"
+		t 20 journalctl -b "$F" --no-pager -o short | grep -iE 'pulseaudio|audio-up|plasma-pa|snd-sm8250|q6a|cs35l41.*(fail|error)|Session [0-9c]+ of|New session' | grep -v 'sshd' | cut -d' ' -f1-3,5- | tail -n 30 | cut -c1-190
+	fi
+	say "this start: logins and sound"
+	readlink /etc/systemd/system/display-manager.service
+	t 20 journalctl -b 0 --no-pager -o short | grep -iE 'pulseaudio|audio-up|q6a|New session|Removed session' | grep -v sshd | cut -d' ' -f1-3,5- | tail -n 20 | cut -c1-190
+	ps -eo user:12,lstart,comm | grep -E 'pulseaudio|pipewire|kwin|gnome-shell|COMMAND'
+	tail -n 5 /var/log/audio-up.log 2> /dev/null
+	as pactl list short modules | grep -vE 'module-(device|stream|card|always|intended|role|rescue|native|dbus|filter|switch)' | cut -c1-170
+	grep -rsn 'combine' "$H/.config/pulse" "$H"/.config/plasma*rc /etc/pulse 2> /dev/null | grep -v ':#' | cut -c1-150 | head -n 5
 	say "programs that are stuck now"
 	ps -eo stat,pid,wchan:30,comm | awk '$1 ~ /^D/' | head
 	say "sound"
@@ -40,10 +55,6 @@ on_tablet() {
 	as pactl list sink-inputs | grep -E '^\s+(Sink|Corked|Mute|Volume|application.name)' | cut -c1-110
 	say "RetroArch sound settings"
 	grep -E '^audio_(driver|device|enable|mute_enable|mixer_mute_enable|volume|out_rate|latency|sync) ' "$H/.config/retroarch/retroarch.cfg" 2> /dev/null
-	say "download"
-	du -sh "$H"/.local/opt/* 2> /dev/null
-	t 25 curl -sSL --max-time 20 -o /dev/null -w 'GitHub: %{size_download} bytes in %{time_total} s, first after %{time_starttransfer} s\n' \
-		https://github.com/Open-Pantheon/hestia/releases/download/nightly/hestia-rs-linux-aarch64.tar.gz
 	printf '\nREPORT-DONE\n'
 }
 
