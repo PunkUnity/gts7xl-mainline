@@ -27,7 +27,17 @@ icons() { # RetroArch and PPSSPP: the only ones that profit
 tr '\0' '\n' < /proc/device-tree/compatible 2> /dev/null | grep -Fxq samsung,gts7xlwifi || stop "this is not a Galaxy Tab S7+ Wi-Fi"
 
 if [ "${1:-}" = undo ]; then
-	systemctl stop systemd-zram-setup@zram0.service 2> /dev/null
+	if ours etc/systemd/zram-generator.conf; then
+		systemctl stop systemd-zram-setup@zram0.service 2> /dev/null
+		# udev still looks at the device after swapoff, and then it cannot be cleared
+		for _ in 1 2 3 4 5; do
+			udevadm settle
+			[ "$(cat /sys/block/zram0/initstate 2> /dev/null)" = 1 ] || break
+			{ echo 1 > /sys/block/zram0/reset; } 2> /dev/null && break
+			sleep 1
+		done
+		systemctl reset-failed systemd-zram-setup@zram0.service 2> /dev/null
+	fi
 	for f in $FILES; do
 		if ours "$f"; then rm -f "/$f"; elif [ -e "/$f" ]; then echo "left alone, not from this script: /$f"; continue; fi
 		[ ! -e "/$f.$SAVED" ] || mv "/$f.$SAVED" "/$f"
