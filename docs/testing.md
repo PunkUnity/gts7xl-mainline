@@ -25,11 +25,11 @@ Do these after every new kernel or device tree. Back up your data first: the wri
 
        sudo bash ~/gts7xl-kernel/install-kernel.sh back 
 
-2. Write 8 GB. This needs 8 GB of free space and `tools/ufs-watch.sh` from this repository in your home folder. Best over SSH, so that the log leaves the tablet:
+2. Write 8 GB. This needs 8 GB of free space and this project's tools on the tablet ([TABLET-GUIDE.md](TABLET-GUIDE.md), 7.5). Best over SSH, so that the log leaves the tablet:
 
-       sudo bash ~/ufs-watch.sh 600 8000 
+       sudo bash ~/gts7xl-tools/tools/ufs-watch.sh 600 8192 
 
-   You should see the write finish without a stall. If it stalls: keep the log, hold Vol Down and Power until the tablet restarts, and look at the UFS entry in TODO.md.
+   You should see `WRITE-TEST-PASSED`. If it stalls: leave it alone for 4 minutes, copy the text, hold Vol Down and Power until the tablet restarts, and look at the UFS entry in TODO.md.
 
 3. Restart. It should take no extra half minute.
 
