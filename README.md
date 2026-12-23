@@ -1,5 +1,7 @@
 # Galaxy Tab S7+ Wi-Fi (SM-T970, gts7xlwifi) mainline Linux
 
+**New here? [Tablet guide](docs/TABLET-GUIDE.md): from the stock tablet to daily use, and back.**
+
 Linux v7.4 and Arch Linux ARM on the Snapdragon 865 Tab S7+, booted directly from the Samsung bootloader (v1 boot image, gzip kernel, appended DTB).
 
 <p align="center"><a href="https://jeykul.github.io/gts7xl-mainline/"><img alt="progress" src="https://img.shields.io/badge/dynamic/json?url=https://jeykul.github.io/gts7xl-mainline/progress.json&query=%24.score&suffix=%25&label=progress&color=2ea043&style=for-the-badge"> <img alt="usability" src="https://img.shields.io/badge/dynamic/json?url=https://jeykul.github.io/gts7xl-mainline/progress.json&query=%24.usability&label=usability&color=d4a72c&style=for-the-badge"></a><br><b><a href="https://jeykul.github.io/gts7xl-mainline/">📊 Live progress page</a></b></p>
