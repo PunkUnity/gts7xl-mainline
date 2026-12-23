@@ -1,0 +1,48 @@
+From 5782d2299928440ac7999042ed6468fb89ac5909 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 00:11:02 +0000
+Subject: [PATCH] power: supply: pca9468: fix a NULL pointer dereference at
+ shutdown
+
+The shutdown callback looks the driver data up through i2c_get_clientdata(),
+but probe never set it, so power_supply_get_drvdata() dereferences NULL at
+every restart and power-off. The caller is normally PID 1, which turns that
+into a panic: a restart takes until the panic timeout, and a power-off becomes
+a restart.
+
+Set the client data in probe and use it directly. Unregister the power supply
+notifier first, so nothing queues the work again after it was cancelled.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/power/supply/pca9468_charger.c | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/power/supply/pca9468_charger.c b/drivers/power/supply/pca9468_charger.c
+index c06671c89..83ca6679f 100644
+--- a/drivers/power/supply/pca9468_charger.c
++++ b/drivers/power/supply/pca9468_charger.c
+@@ -650,6 +650,7 @@ static int pca9468_probe(struct i2c_client *client)
+ 	if (ret)
+ 		return dev_err_probe(dev, ret, "standby failed\n");
+ 
++	i2c_set_clientdata(client, pc);
+ 	psy_cfg.drv_data = pc;
+ 	psy_cfg.fwnode = dev_fwnode(dev);
+ 	psy_cfg.attr_grp = pca9468_groups;
+@@ -674,10 +675,9 @@ static int pca9468_probe(struct i2c_client *client)
+ 
+ static void pca9468_i2c_shutdown(struct i2c_client *client)
+ {
+-	struct pca9468 *pc = power_supply_get_drvdata(i2c_get_clientdata(client) ?: NULL);
++	struct pca9468 *pc = i2c_get_clientdata(client);
+ 
+-	if (!pc)
+-		return;
++	power_supply_unreg_notifier(&pc->nb);
+ 	cancel_delayed_work_sync(&pc->work);
+ 	mutex_lock(&pc->lock);
+ 	pca9468_stop(pc, "shutdown", false);
+-- 
+2.43.0
+

@@ -1,0 +1,39 @@
+From 9d3fba64ab82996443348dc61284d38508e9cfd1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 00:11:03 +0000
+Subject: [PATCH] Input: joydev - do not make virtual accelerometers joysticks
+
+joydev takes every device with ABS_X. An accelerometer that user space
+publishes through uinput, as the sensor daemon here does for screen rotation,
+becomes js0 before any controller connects, and programs that use the old
+joystick interface read the tilt of the tablet as the first controller.
+
+Skip virtual devices that are marked INPUT_PROP_ACCELEROMETER. Real
+controllers that have one keep their entries below.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/input/joydev.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/drivers/input/joydev.c b/drivers/input/joydev.c
+index 32459fd8a..03097ceab 100644
+--- a/drivers/input/joydev.c
++++ b/drivers/input/joydev.c
+@@ -788,6 +788,13 @@ static const struct input_device_id joydev_blacklist[] = {
+ 		.evbit = { BIT_MASK(EV_KEY) },
+ 		.keybit = { [BIT_WORD(BTN_DIGI)] = BIT_MASK(BTN_DIGI) },
+ 	},
++	/* Avoid virtual accelerometers, they are not joysticks */
++	{
++		.flags = INPUT_DEVICE_ID_MATCH_BUS |
++				INPUT_DEVICE_ID_MATCH_PROPBIT,
++		.bustype = BUS_VIRTUAL,
++		.propbit = { BIT_MASK(INPUT_PROP_ACCELEROMETER) },
++	},
+ 	/* Disable accelerometers on composite devices */
+ 	ACCEL_DEV(USB_VENDOR_ID_SONY, USB_DEVICE_ID_SONY_PS3_CONTROLLER),
+ 	ACCEL_DEV(USB_VENDOR_ID_SONY, USB_DEVICE_ID_SONY_PS4_CONTROLLER),
+-- 
+2.43.0
+

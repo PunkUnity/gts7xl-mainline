@@ -2,6 +2,16 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-23: move to Linux v7.4
+
+- `config/linux.version` names the release, its commit and our build number; build.yml and tools/build-kernel.sh read it. 0081 is upstream (9fb0037607f8, 4fed2dfd842a), so is 0106 (c5e78d1c30a5). The other 104 patches apply unchanged; numbers keep their gaps.
+- All changes from v7.4-rc5 to v7.4 were read against this tablet: nothing found that would stop it from starting or touch storage. Useful here: the fastrpc fixes for interrupted sensor calls, Bluetooth off/on, a lockup when a thread calls exec while another gets a signal.
+- 0107: pca9468 dereferenced NULL in its shutdown callback at every restart and power-off (client data never set). From the code, not caught in a log: check that `systemctl poweroff` stays off and that a restart is about 30 s quicker.
+- 0108: touch gives up at the first failed read after its reset, which HZ=1000 makes a little more likely. 0109: joydev made the sensor daemon's accelerometer js0. Neither seen on hardware.
+- gaming.config leaves UCLAMP_TASK out: with it on, rt.c sends every realtime thread to the one core with full capacity, also when nobody uses uclamp.
+- Still open in v7.4: Bluetooth can fail after resume because the in-band sleep state survives power off (upstream 7e01671593, not in 7.4). Only matters once sleep works.
+- After installing: 8 GB write test (MGLRU is a new path here, `echo n > /sys/kernel/mm/lru_gen/enabled` turns it off), then screen off and on about 50 times (HZ=1000 shortens the short panel waits by up to 4 ms).
+
 ## 2026-12-22: Bluetooth LE controllers need UHID
 
 - An 8BitDo Ultimate 2C pairs and connects over Bluetooth, but RetroArch and PPSSPP do not see it. CONFIG_UHID was never set. BlueZ 5.88 hands LE input devices to the kernel only through /dev/uhid (hog_accept fails without it); classic ones fall back to hidp. The S Pen is not an input-hog device, so it was not affected.

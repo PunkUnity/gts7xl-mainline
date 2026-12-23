@@ -17,11 +17,9 @@ jobs:
       options: -v /home/jey/ci-cache:/cache
     timeout-minutes: 120
     env:
-      # One kernel release per CI build (7.3.0-gts7xl-<run>), so pacman can update the kernel
-      # and the modules of different builds never mix. Local builds keep 7.3.0-gts7xl.
+      # One kernel release per CI build (7.4.0-gts7xl-<run>), so pacman can update the kernel
+      # and the modules of different builds never mix. Local builds use BUILD in linux.version.
       LOCALVERSION: -${{ github.run_number }}
-      # The upstream tag linux-patches/ applies to
-      KERNEL_TAG: v7.4-rc5
       ARCH: arm64
       CROSS_COMPILE: aarch64-linux-gnu-
       CC: aarch64-linux-gnu-gcc
@@ -30,6 +28,9 @@ jobs:
       CCACHE_MAXSIZE: 10G
     steps:
       - uses: actions/checkout@v4
+
+      - name: Which Linux
+        run: grep '^KERNEL_' config/linux.version >> "$GITHUB_ENV"
 
       - name: Install tools
         run: |
@@ -70,6 +71,7 @@ jobs:
             https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git "/cache/linux-$KERNEL_TAG.git"
           git clone --branch "$KERNEL_TAG" "/cache/linux-$KERNEL_TAG.git" linux
           cd linux
+          [ "$(git rev-parse HEAD)" = "$KERNEL_COMMIT" ]
           git config user.name ci
           git config user.email ci@example.invalid
           git am ../linux-patches/*.patch
@@ -91,7 +93,7 @@ jobs:
           make O=build gts7xl_defconfig gaming.config
           scripts/config --file build/.config --set-str INITRAMFS_SOURCE "$INITRAMFS"
           make O=build olddefconfig
-          # 7.4.0-rc5-gts7xl-<run>: what module-repo.py and stage2 turn into the package version
+          # 7.4.0-gts7xl-<run>: what module-repo.py and stage2 turn into the package version
           make -s O=build kernelrelease | grep -Ex "[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?-gts7xl$LOCALVERSION"
           # modules_install needs the full kernel; the second Image step only adds the installer
           make -s O=build -j"$(nproc)" Image modules qcom/sm8250-samsung-gts7xlwifi.dtb

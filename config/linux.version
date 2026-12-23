@@ -1,0 +1,5 @@
+# The Linux release linux-patches/ applies to, and the number of our build on it.
+# Raise BUILD when patches or settings change. A new release starts at 1 again.
+KERNEL_TAG=v7.4
+KERNEL_COMMIT=87b69755cfd30f028f8f8822a7f1ea88036f7d88
+BUILD=1

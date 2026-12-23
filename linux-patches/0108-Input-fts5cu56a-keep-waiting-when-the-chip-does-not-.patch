@@ -1,0 +1,55 @@
+From 137070c197e1a0d92a563195ad0dcc3b9561cd14 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 00:11:02 +0000
+Subject: [PATCH] Input: fts5cu56a - keep waiting when the chip does not answer
+ after a reset
+
+fts5_wait_for_ready() polls for one second, but gave up at the first failed
+read. The first read comes 10 ms after the reset, and with HZ=1000 that wait
+no longer has the few extra ms that a 4 ms tick adds. A chip that needs a
+little longer would then get its start commands too early, and touch would stay
+dead until the next close and open.
+
+Treat a failed read as not ready yet, and report it only when the time is up.
+Not seen on hardware.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/input/touchscreen/fts5cu56a.c | 12 ++++++++----
+ 1 file changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/input/touchscreen/fts5cu56a.c b/drivers/input/touchscreen/fts5cu56a.c
+index 0a229500d..1f6e303db 100644
+--- a/drivers/input/touchscreen/fts5cu56a.c
++++ b/drivers/input/touchscreen/fts5cu56a.c
+@@ -82,11 +82,15 @@ static int fts5_read(struct fts5_data *ts, u8 reg, u8 *buf, int len)
+ static int fts5_wait_for_ready(struct fts5_data *ts)
+ {
+ 	u8 ev[FTS_EVENT_SIZE];
+-	int retry;
++	int retry, ret = 0;
+ 
+ 	for (retry = 0; retry < 50; retry++) {
+-		if (fts5_read(ts, FTS_READ_ONE_EVENT, ev, sizeof(ev)))
+-			return -EIO;
++		ret = fts5_read(ts, FTS_READ_ONE_EVENT, ev, sizeof(ev));
++		if (ret) {
++			/* still starting, it does not have to answer yet */
++			msleep(20);
++			continue;
++		}
+ 
+ 		if ((ev[0] & 0x3) == FTS_EV_STATUS &&
+ 		    ((ev[0] >> 2) & 0xf) == FTS_STYPE_INFO &&
+@@ -99,7 +103,7 @@ static int fts5_wait_for_ready(struct fts5_data *ts)
+ 
+ 		msleep(20);
+ 	}
+-	return -ETIMEDOUT;
++	return ret ?: -ETIMEDOUT;
+ }
+ 
+ static int fts5_system_reset(struct fts5_data *ts)
+-- 
+2.43.0
+
