@@ -2,6 +2,12 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-23: v7.4 runs on the tablet
+
+- 7.4.0-gts7xl-1 with 118 patches, built on the PC in 6.5 minutes, installed with tools/build-kernel.sh over a phone hotspot, started at the first try. install-kernel.sh after: oops 0, CmaTotal 32768 kB, slpi, cdsp and adsp running, 12 sensors, 4 amps with firmware, Wi-Fi up, Bluetooth active with uhid, no failed service. Way back: 7.4.0-rc5-gts7xl.
+- taint 512 has a source now: a clock is disabled and unprepared once too often at 1.8 s, clk.c:1259 and clk.c:1118, both from the same kworker. Which clock is still open, the call trace is needed. 0075 does that pair of calls in the DSI PHY's runtime suspend, so it is the first suspect, not proven.
+- Not done yet: 8 GB write test, screen off and on 50 times, restart time with 0107, pacman -Syu.
+
 ## 2026-12-23: audit before building v7.4
 
 - No v7.4.1 yet, and nothing for 7.4 in the stable queue. All 12146 commits between v7.4 and 204d9a62039b (2026-12-22) were filtered for fixes in code we compile, plus our 107 patches, the settings and the build scripts. Nothing blocks the build.
