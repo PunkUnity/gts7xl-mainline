@@ -1,23 +1,19 @@
 # Notes
 
 Short dated findings, newest first. Status lives in README.md.
+Open work is in TODO.md, longer pages are listed in docs/README.md.
+
+Patch numbers: entries before 2026-12-06 use the numbers of their day. The move to v7.4-rc5 (2d50e2e) renumbered `linux-patches/`: 0068-0075 are now one lower, 0077-0083 two lower, 0085-0102 three lower. 0076 (UFS lane clocks) and 0084 (drm fence) were dropped. An entry that needs it has a line with today's numbers.
 
 ## 2026-12-23: corrections to these notes
 
-Read against this repository at ec80155. Nothing new was run on the tablet.
+Read against this repository at ec80155. Nothing new was run on the tablet. The corrections are now where they belong: patch numbers in the entries below, README.md and docs/, old lines in docs/display.md, docs/sensors.md, docs/suspend-drain.md and TODO.md. The test for ramoops is in docs/testing.md. Left over:
 
-- Old patch numbers: the move to v7.4-rc5 (2d50e2e) renumbered `linux-patches/`. Entries about work before it use the old numbers. Old 0068-0075 are now one lower, 0077-0083 two lower, 0085-0102 three lower. 0076 (UFS lane clocks) and 0084 (drm fence) were dropped. So PPS and the PCA9468 charger (0096, 0097) are the files 0093 and 0094, both microphones (0098) is 0095, pen dock (0099) is 0096, clean handoff (0080) is 0078. The 2026-12-06 entry mixes both: its 0075/0077 (camcc, DSI PHY) are the files 0074 and 0075, its 0101-0105 match. The 7.4-rc5 entry of 2026-12-05 counts differently again: its 0075 and 0083 (dropped) are the old files 0076 and 0084. Entries from 2026-12-22 on match.
-- Still old in other files: README.md (pen 0099, microphones 0098, fast charging 0096 and 0097, sleep votes 0075-0078; 0101 there is right), docs/display.md (0080), docs/sensors.md (0072, now 0071).
-- docs/display.md still says "No run has shown a correct picture yet" under "Still unexplained". Runs 19 and 20 in the same file did. Remove the line.
-- ramoops: "did not survive the key reset" (2026-12-22) says too much. It only means that no record was there afterwards. gts7xl-hw turns `ignore_loglevel` off and sets the console level to 1, and that keeps later messages out of ramoops. So it is open whether the RAM was lost, or the messages were never in it, or something else failed.
-  To test once: `dmesg -n 8`, write one marked line to /dev/kmsg, then compare a normal restart, a panic (panic=30 restarts by itself) and a key reset. Look in /sys/fs/pstore and /var/lib/systemd/pstore.
-- docs/suspend-drain.md says the sleep blocker "is not a mainline kernel bug". Too strong. Votes held on the kernel side were found later (2026-12-06; 0105 fixes a part of them). With them gone the drain stayed at 164 mA. What holds CX is unknown.
-- TODO.md is older than these notes: main mic (works since 2026-12-05), magnetometer calibration, PPS charging, the closing cover (0062) and the sensors under "Not started" are done. "Waydroid: enable binder" now means the Rust binder, see below. README.md still says that RFCOMM is not built; it is on in the defconfig and untested.
 - The working instructions in the repository root still describe v7.3, its module folder and the old build path. Right: v7.4, `config/linux.version` and tools/build-kernel.sh.
 
 ## 2026-12-23: gaps found while rereading
 
-- Long writes: run the 8 GB test (tools/ufs-watch.sh) before a large install on a new kernel or device tree. The hang of 2026-12-22 looked like a storage fault. Clock scaling and dirty limits were the wrong track; it was gone with 0106. The cause is likely, not proven, see that entry. Not in TODO.md yet: UFS VCC (2.960 V, stock 2.504 V) is the next thing to check if it comes back.
+- Long writes: run the 8 GB test (tools/ufs-watch.sh, steps in docs/testing.md) before a large install on a new kernel or device tree. The hang of 2026-12-22 looked like a storage fault. Clock scaling and dirty limits were the wrong track; it was gone with 0106. The cause is likely, not proven, see that entry. UFS VCC (2.960 V, stock 2.504 V) is the next thing to check if it comes back.
 - A pacman run that was cut off can leave `db.lck` and half package entries. The lock stops every later install. A half entry stops every install of that package. tools/install-kernel.sh cleans them up for its own run. There is no guide for doing it by hand: remove the lock only if no pacman runs. `pacman -Dk` names the broken entries ("description file is missing"). Reinstalling over such an entry fails. Move its folder out of /var/lib/pacman/local first, then install the package again with `--overwrite` for its files. Tried with a test package and an empty database on the PC, not on the tablet.
 - `DETECT_HUNG_TASK`, the softlockup detector and `WQ_WATCHDOG` are only in config/gaming.config. CI and tools/build-kernel.sh both merge it. gts7xl_defconfig alone sets none of them.
 - rootfs/arch-setup.sh adds [gts7xl] with `SigLevel = Optional TrustAll` and sets no IgnorePkg. The kernel is locked only after tools/install-kernel.sh ran.
@@ -88,7 +84,7 @@ Read against this repository at ec80155. Nothing new was run on the tablet.
 
 - On an SM-T970 whose stock super holds vendor in 8 extents, gts7xl-firstboot failed ("vendor is split into 8 pieces, not supported yet"), so no cs35l41 amp firmware; gts7xl-sensord-extract failed the same way, so no /vendor/etc/sensors. The SLPI also crash-loops on SNS_REG_INIT 0x62 there (220+ recoveries per boot); with the files in place it runs: 0 crashes, 12 sensors, monitor-sensor reports all 4 orientations. With the fix the amp firmware (4 loads, 0 errors), 51 vendor and 201 persist sensor files are in place on that tablet, and gnss-extract builds its root (32 files).
 - Fix: `Part` in gts7xl-firstboot maps a logical partition read-only: one extent as a loop device as before, several as a read-only dm-linear table over super (dmsetup, CONFIG_BLK_DEV_DM=y). sensord-extract and gnss-extract use it. Nothing is copied or written to super.
-- Same tablet: 4 GB writes hung for good after 1.2, 1.8 and 1.5 GB (3 of 3; 1 GB with fsync passed at ~620 MB/s); network stayed up. Nothing in `dmesg -w` for about a minute, but this kernel has no hung-task detector and ramoops did not survive the key reset. Clock scaling off and lower dirty limits made no difference. Gone with 0106, see below.
+- Same tablet: 4 GB writes hung for good after 1.2, 1.8 and 1.5 GB (3 of 3; 1 GB with fsync passed at ~620 MB/s); network stayed up. Nothing in `dmesg -w` for about a minute, but this kernel has no hung-task detector and ramoops had no record after the key reset. That does not show the RAM was lost: gts7xl-hw turns `ignore_loglevel` off and sets the console level to 1, which keeps later messages out of ramoops. Test: docs/testing.md. Clock scaling off and lower dirty limits made no difference. Gone with 0106, see below.
 
 ## 2026-12-22: ADSP remote heap was reusable CMA (0106)
 
@@ -114,6 +110,9 @@ Read against this repository at ec80155. Nothing new was run on the tablet.
 - Rerun with the apps side clean (genpd fix + real `printf 1 > state_synced` for gcc and gpucc): aosd/cxsd/ddr still 0, drain unchanged (164 mA). Display RSC mode 2 on top (ported into msm_mdss runtime PM): entry/exit work, still 0, and on wake only half the panel came back: reverted. So the remaining holder is not the apps DRV and not the display RSC. Left: subsystems stock boots and we don't (IPA, SPSS, NPU, CVP, Venus), now testable since all three DSPs sleep.
 
 ## 2026-12-06: suspend, ADSP held awake by speaker playback
+
+Numbers: 0075 and 0077 are now 0074 and 0075. 0101-0103 are right.
+
 - Kernel 7.4.0-rc5-gts7xl-1. Sleep helpers (gts7xl-sleep hook, gts7xl-audio-sleep) were missing on this rootfs (image predates them): installed by hand, still aosd/cxsd/ddr 0. SLPI crashes on resume when the hook stops sensord (sensor_process fatal, auto-recovers).
 - Bisected with audio-up disabled at boot (drop-in, removed again), qcom_stats adsp after each step, 10 s windows:
   * DSPs only, q6/apr modules, card, mixer routes: ADSP sleeps 100 %.
@@ -128,6 +127,8 @@ Read against this repository at ec80155. Nothing new was run on the tablet.
 - 2026-12-06 kernel gts7xl-18 (CI run 47583986328, 0101-0103): ADSP now sleeps in suspend (~63 s of 60 s test, was 0). aosd/cxsd/ddr still 0. Next blocker: SLPI only 3.5 s asleep + sensor_process crash on resume (hook kills sensord). Fix: stop sensor streams cleanly before sleep, retest.
 
 ## 2026-12-05 night: Linux 7.4-rc5 through `pacman -Syu`
+
+Numbers: this entry counts differently again. Its 0075 and 0083 are the dropped 0076 and 0084.
 
 - Kernel branch `gts7xl-7.4` (src/linux, worktree src/linux-74): v7.4-rc5 + our series, 99 of 101 applied (0075 UFS lane clocks and 0083 drm fence BUG dropped: upstream fixed both), max77705 PASS2 conflict resolved to upstream, misc/Makefile context, plus one fix: s5k-tab pad ops take `struct v4l2_subdev_client_info` (v7.4 API). Built with the tablet's config + olddefconfig, LOCALVERSION -1 -> 7.4.0-rc5-gts7xl-1; initramfs = the flashed one with mods/ swapped for 7.4 Wi-Fi modules (scratch swapmods.sh, same selection as stage1/assemble.sh).
 - module-repo.py: version_of handles rc (7.4.0-rc5-gts7xl-1 -> 7.4.0rc5.1-1; vercmp: 7.3.0-0 < 7.4.0rc5.1-1 < 7.4.0rc6.x < 7.4.0.x).
@@ -144,12 +145,16 @@ Read against this repository at ec80155. Nothing new was run on the tablet.
 
 ## 2026-12-05 evening: automatic direct charging run, CV phase, Galaxy Companion
 
+Numbers: 0100 is now 0097, 0101 is 0098, 0102 is 0099. Today's 0101 (2026-12-06) lowers the PPS voltage in CV, as suspected here, and passed on a real charge.
+
 - First automatic run (UGREEN 100 W, APDO 6 3.3-11 V 3 A): started at 84 % on its own, PPS at the 10.48 V ceiling, charger in current limit at the 2.55 A target, ~4.0 A into the battery at 4.28 V (~17 W, was ~9 W), die 46 C, batt 29.5 C. PCA9468 IIN ADC under-reads (0.8 A shown, ~2 A real): the fuel-gauge cross-check regulates. Handed over at 4.30 V after 75 s (85 %): IR drop under 4 A.
 - 0101: CV phase (target -100 mA/s while VBAT > 4.30 V, top-off 500 mA, hard stop 4.33 V). Run: CV from 4.30 V at 86 %, 85 -> 87 % in ~90 s at ~3 A, then "charge pump not active" without fault bits at target 2.15 A (MAX77705 took over, safe). Suspect: PPS kept at 10.48 V while its current limit drops (stock lowers the voltage in CV). 0102 logs STS_A-D and ta/vin/vbat at that stop: read it on the next run.
 - 0100: GARAGE_STATUS (0xee) every 30 s, reply packet (0x0e, 0x06) -> pen_charging / pen_orientation (S9U names). Flashed out/dc3.img; pen_charging works from the dock state; no garage reply seen yet (orientation unknown, pen was undocked; check with dump=1 while docked).
 - Galaxy Companion replaces gts7xl-spen and Pen Actions: profile gts7xlwifi with spen-dock + spen-remote (pen_docked, pen_ble_reset), its pairing service paired/connected the pen (battery 100, button actions, gestures). KDE front end (Kirigami, galaxy-companion-kde) and an Arch PKGBUILD in our fork (branches kde, gts7xl = upstream + PRs #2 #3 + kde); package installed on the tablet. Upstream CI (podman) passes on main, PR #2 and #3.
 
 ## 2026-12-05: built-in S Pen pairs (BLE)
+
+Numbers: 0099 is now 0096.
 
 - The 0xe8/0xe9 charge toggle never made the built-in pen advertise. Digitizer RESET (0xea, `ble_charge` 2) does: "SPEN NA", service 0xfd6c, Wacom address. Calling Pair() from the tablet times out and loops.
 - Fix from the Tab S9 Ultra mainline port (agcarbajo/ubuntu-galaxy-tab-s9-ultra, scripts/probe-spen-pairing.py, samsung_wacom_w90xx.c): only Connect(); the pen starts pairing itself, a DisplayYesNo agent accepts. Paired as "SPEN 02 (A1DC)", button and air gestures work, battery 40.
@@ -164,11 +169,15 @@ Read against this repository at ec80155. Nothing new was run on the tablet.
 
 ## 2026-12-05: main mic (DMIC1) works
 
+Numbers: 0098 is now 0095.
+
 - VA DMIC MUX0 = DMIC0/1/2/3 all carry signal (mono, hw:0,1, Pulse source suspended). 700 Hz tone from the speakers (Goertzel): silence ~0-2, tone ~1000 on DMIC0, 1, 2 and 3. DMIC0 = DMIC1 and DMIC2 = DMIC3 nearly sample-identical: two mics on the two data lines (gpio7, gpio9). DMIC4/5 read 0 (gpio12/13 not muxed; stock gives DMIC5 MIC BIAS External2).
 - 0098 drops the 1-channel VA fixup; audio-up routes DEC0 = DMIC1 (main, left), DEC1 = DMIC3 (sub, right), Pulse `mic` 2ch. Through Pulse with the tone: 3088 / 2962, silence 0 / 0. Module swapped live (no reboot).
 - "Main mic reads zero" is outdated (likely fixed by input-enable on dmic01 data). Stereo needs the VA_CODEC_DMA_TX_0 1-channel fixup in sm8250.c lifted. Test script: scratch mictest.sh.
 
 ## 2026-12-05: direct charging in the kernel (0096, 0097)
+
+Numbers: 0096 is now 0093, 0097 is 0094.
 
 - 0096: max77705_usbc exports a PPS API (get/pps_apdo/pps_set/pps_stop/pps_active); debugfs `pps` uses it. 0097: `pca9468_charger` (module), DT node charger@57 with `samsung,usbc` and `samsung,fuel-gauge`. Loop = gts7xl-dc in the kernel: starts by itself on a PPS source when VBAT 3.5-4.20 V and batt 15-38 C, stops at 4.30 V (restart below 4.10 V), throttles at batt 38 C / die 85 C, stops at 42 C / 110 C, 3 faults per attach max, wakelock while running. IIN = max(ADC, fuel-gauge power / 95 %).
 - sysfs: /sys/class/power_supply/pca9468-charger/{enable,state}.
@@ -176,6 +185,8 @@ Read against this repository at ec80155. Nothing new was run on the tablet.
 - 100 W charger: all PDOs at 3 A (60 W); 5 A needs an e-marked cable, tablet max 45 W anyway.
 
 ## 2026-12-02: direct charging (PCA9468 + PPS)
+
+Numbers: 0094 is now 0091.
 
 - Stock DT: `pca9468@57` on i2c-0 (same bus as the MAX77705), iin 2.55 A, ta-max-vol 10.5 V, ichg 6 A, 2:1 mode, fsw 3; `sec-direct-charger` with max77705 as main charger. Device ID 0x18 answers. Enable is the STANDBY_EN bit (the gpio173 in DT is parsed but unused by Samsung's driver).
 - PPS in max77705_usbc (patch 0094): debugfs `pdos` and `pps`. Stock order: SET_PPS (0x3c) on at 5 V first, then APDO request (0x3a: pos, mV/20, mA/50); result 1 without it means "invalid APDO position". The 100 W charger offers APDO 6: 3.3-21 V 3 A.
@@ -214,6 +225,8 @@ Next: why TZ refuses >5 MB legacy images (Android loads them from the qseecom_ta
 Test build lives in src/linux-clean (not committed): qcomtee patches, MAX_INBOUND 16M, TZMEM min 64K, qcom_scm app load, gts7xl-qsee, gw9558 driver, CMA, debug WARN in i2c-qcom-geni.
 
 ## 2026-12-01: fresh Arch install, kernel to 0093, GNOME fixes
+
+Numbers: 0093 is now 0090.
 
 - Tablet had the CI kernel of 2026-11-08 (no CI kernel since). Built HEAD (0001-0093) locally like build.yml (`LOCALVERSION=` or the release gets a `+`), flashed with boot backup `/boot/gts7xl/boot-nov8.img`, old modules in `/usr/lib/modules/7.3.0-gts7xl.nov8`.
 - Copying new modules over the old tree left 35 stale `.ko` for code now built in (`mdt_loader.ko`): modprobe Exec format error, no ADSP/SLPI/CDSP. Replace the tree, never merge.
