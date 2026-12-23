@@ -1,190 +1,129 @@
 # Tab S7+ port TODO
 
-Last updated 2026-11-15.
+Last updated 2026-12-23. Open work only, most important first. What works is in the status tables of `README.md`, what was found and when in `NOTES.md`. Stuck items that need outside help: [HELP.md](HELP.md).
 
-## Working
+> [!NOTE]
+> **Nothing here blocks daily use.** The tablet already boots, displays, charges, does Wi-Fi/BT/audio/pen/cameras and sleeps.
+> Most of it is battery life and polish.
 
-See the status tables in `README.md`.
+## 1. Check on v7.4
 
-## In progress
+Steps for each: [docs/testing.md](docs/testing.md).
 
-### Arch Linux base
+- [ ] Screen off and on 50 times (HZ=1000, 0075)
+- [ ] `systemctl poweroff` stays off (0107; the restart is confirmed)
+- [ ] Suspend, direct charging and the HDMI picture: last seen working on 7.4-rc5 or before
+- [ ] Sleep overnight: on one SM-T970 the tablet did not wake after a night on the charger (2026-12-22, on 7.4-rc5 without 0106 and with a crashing SLPI), and all sleep targets were masked there. Unmask and test again
+- [ ] Once: what survives a restart, a panic and a key reset in ramoops
+- [ ] If long writes ever hang again: UFS VCC is next (2.960 V, stock 2.504 V). 0106 is the likely fix of the hang, not the proven one
 
-- [x] Installed in `/arch` on userdata with `rootfs/arch-install.sh`, boots with `/.arch`; remove `/.arch` from TWRP to return to Alpine
-- [ ] Limiter back on Arch with `swh-plugins` (ZaMaximX2 is not packaged for Arch ARM); earlier bad sound was `alsa-restore`, not the limiter; minimal distortion at full volume at -15 dB by ear. Amps at stock gain, no bass filter: confirmed perfect by ear.
-- [x] `alsa-restore` wrote saved values over the amp DSP controls at boot, which sounded bitcrushed: masked, audio confirmed by ear
-- [x] `linux-firmware-cirrus` overwrote the Samsung amp firmware; restored and excluded with `NoExtract`
-- [ ] Run `depmod` after copying modules: kmod ignores a hand-made `modules.dep`
-- [x] Alpine removed
+## 2. Kernel upkeep
 
-### Audio (next)
-
-- [x] Reserved memory map matches stock (mainline's was wrong for Samsung)
-- [x] ADSP firmware boots (loaded by hand, `qcom_q6v5_pas`)
-- [x] All 4 amps probe (i2c11, 0x40-0x43, 1.0uH, 4100mA, slots FL0 FR1 RL2 RR3), loaded by hand
-- [x] Amp firmware and tuning loaded on all 4, factory calibration from `sec_efs:/cirrus` applied (driver patch, files in `/lib/firmware/cirrus`, not in repo)
-- [x] Sound card registers: Primary TDM, 4 slots, 48kHz (loaded with `/usr/local/sbin/audio-up`)
-- [x] First sound and music, speed and pitch correct
-- [x] Autoloads at boot, PulseAudio sink `speakers`, amps at stock gain
-- [ ] Root cause of distortion unknown; limiter reduces it, amp gain now stock, retest
-- [x] Amps fail to wake from hibernate with this firmware (`-ENOMSG`, then `-110`): runtime PM off, PulseAudio idle suspend off
-- [x] Limiter sink `limited` (ZaMaximX2, -6 dB) in front of the speakers: distortion a lot better by ear, autoloads
-- [ ] S24 sink and the equalizer sink together made audio barely audible; S16 kept, equalizer sink removed
-- [ ] `CAL_AMBIENT` reads back 0, stored value 29; unexplained
-- [x] 4.0 output, one TDM slot per speaker; positions confirmed by ear
-- [ ] Cap removed at user request: stock gain (Analog 17, Digital 817); `CAL_AMBIENT` still unexplained
-
-### Native display
-
-- [x] Works at 60Hz through `msm` and `panel-samsung-s6tuum3`; details in `docs/display.md`
-- [x] 120Hz and 60Hz modes offered to GNOME
-- [ ] Confirm 120Hz: the last live check still showed 60Hz in use
-- [ ] Screen off when idle (the overlay only draws black)
-- [ ] Retry suspend with the native driver
+- [ ] 0075 enables a clock inside the DSI PHY's runtime callbacks, which upstream calls unsafe: swap it for 5d803e181196, then the screen test above
+- [ ] MGLRU: turn it on again when 7.4.y has the fix for its cgroup livelock (9104a488e4d1)
+- [ ] 0110-0120 leave with the 7.4.y or 7.5 that has them; drop 0102 and 0104 at 7.5
+- [ ] Look at 7.4.1 or 7.5-rc1: the UFS, SCSI, ext4, clk, remoteproc and power supply pulls were not in yet
+- [ ] taint 512 at every start: which display clock is turned off twice when the DSI PHY registers its PLL (clk.c:1259 and 1118)
+- [ ] Read Perpetua's patches (7.3) for fixes that fit this tablet
 - [ ] Remove the unneeded link changes, then try sending the `msm` patch upstream
+- [ ] Retest GPU zap without the dynamic buffer hack, now that the memory map is right
 
-## Open bugs
+## 3. Sleep
 
-- [ ] Tablet powered off at 2% battery (UPower action); Arch keeps the default, Alpine has it disabled
+`cxsd` is still 0. 164 mA on 2026-12-06 with all three DSPs asleep, stock 15-30 mA. Findings: [docs/suspend-drain.md](docs/suspend-drain.md).
 
-- [x] Trackpad drops after under a second, keyboard recovers (fixed, works since the sensor/PMIC interrupt fix). Same on the stock kernel in TWRP, fine on One UI. Not caused by BOB, bus speed or MCU pins. Open lead: sensor DSP stack needs `sns_registry` in `hexagonrpcd`; the MCU watches a second I2C bus towards it
-- [x] Pen: side button, hover and tilt confirmed (2026-11-08); range is hand-calibrated
-- [ ] `su -c` fails on the tablet
-- [ ] Charging: input limit from CCIStat / BC1.2 without PD (PC port reads 1.4 A while CC says 500 mA)
-- [ ] `reboot-recovery` failed once; emergency combo is the reliable path
-- [ ] Clock has no saved time, needs Wi-Fi after boot
-- [x] Real brightness through `kmod/gts7xl-panel-ctl`
-- [ ] Fix tearing by swapping plane addresses during blank
+- [ ] What holds CX. Subsystems stock runs that we don't, to test again now that the DSPs sleep:
+  - [ ] IPA (`ipa_fws` + `ipa_uc`): ran in tests on 7.3 (`linux-patches/wip/`), not in the series
+  - [ ] NPU: no mainline driver; needs npucc/GDSC power-up before TZ accepts the firmware
+  - [ ] CVP: firmware boots through a test loader, no driver yet
+  - [ ] SPSS (secure processor): boots through the test loader. Venus: boots when the decoder is opened
+- [ ] "drm/msm: Attach a driver to GMU" (5 patches), so that gcc and gpucc reach sync_state without help
+- [ ] Rails in LPM like stock; needs the UFS supplies in the DT first (vcc L17A, vccq L6A, vccq2 S4A)
+- [ ] Display RSC mode 2 in runtime suspend: works, but only half the panel came back on wake; reverted
+- [ ] `deep` suspend like stock (we use s2idle); CX/AOSS collapse still never reached
+- [ ] Wi-Fi staying connected in sleep (stock keeps WoW)
 
-## Next targets
+## 4. Charging and USB-C
 
-- [x] Bluetooth: pairing and speaker audio work
-- [ ] Bluetooth: test RFCOMM (headset microphone), BNEP and HID, built since the 7.4 configuration
-- [x] Fast charging: 9V through the MAX77705 mailbox (`rootfs/gts7xl-charge-control`), stock limits; since 2026-11-07 the kernel driver (0053) negotiates it and charge-control only does thermal and charge current
-- [x] Fast charging: service renegotiates 9V after a replug
-- [ ] Fast charging: USB-C controller sometimes reads blank (`fe 00 00`), survived a reboot, cleared by a replug; cause unknown, charges at 5V while blank
-- [x] A real USB-C driver to handle its interrupts: `max77705_usbc` (0053), autoloads
+- [ ] Fast charging: at least 25W, user's goal. ~17 W into the battery with the kernel driver, ~21 W once with the prototype at 3 A. More needs a 5 A cable, a stronger PPS charger and a higher `MAX77705_PPS_MAX_MA`
 - [ ] Fast charging: other chargers, `current_now` scale
-- [ ] Fast charging: at least 25W, user's goal
-- [ ] Battery reads 27.1C from the fuel gauge, which is fake; `batt_thm` is the real value
-- [ ] Sleep: s2idle at about 120 mA (was 210); real AOSS/CX/DDR sleep should reach single-digit mA. `cxsd` still 0; IPA + uC now run (2026-11-15), NPU/CVP/SPSS/Venus next
-- [x] IRQ 156 (MAX77705) storm: wrong gpio11 pin config, fixed with stock bias-pull-up + power-source 1 (2026-11-07)
-- [x] Use the RTC offset to keep time across reboots (`gts7xl-rtc-offset`, 2026-11-08)
-
-## Later
-
-- [ ] Minimal repo: strip what is no longer used, when the user decides it is time
-- [ ] S Pen: test the built-in pen, reporting its charge toggle discovery; handle the Pro's `13` and `ff....` events
-- [ ] S Pen rotation actions, as Samsung uses for camera zoom: check which pens report it, add to Galaxy Companion
-
-## Next hardware
-
-- [x] Flashlight, with a `Flashlight` app
-- [x] Microphone: sub mic (DMIC3) through the VA macro, +24 dB, PulseAudio source `mic`; voice recording confirmed by the user. DMIC2 only mirrors it, no second mic there
-- [ ] Main mic (DMIC1) reads zero: pins, clock and L5C on, cause unknown
-- [ ] L5C mic rail is always on; tie it to capture
-- [ ] Check UFS `ufshcd_query_attr` errors and `DSI PLL lock failed` warning seen at boot during mic work
-- [x] Rear camera: raw frames through CAMSS, 4128x3096; `libcamera` lists it
-- [x] Rear camera focus motor: dw9808 through `dw9807-vcm`, position set by hand gives a sharp image
-- [x] Camera app with preview, tap to focus and full size photos
-- [ ] Rear camera: colour tuning, GPU debayer fails
-- [ ] Focus motor powers down when its device closes, so a manual position only holds while something keeps it open
-- [x] Front (`s5k4ha`) and ultrawide (`s5k5e9`) cameras through `s5k-tab`, raw frames and chip IDs confirmed
-- [x] Colour order and black level confirmed; low resolution sensor modes stop the zoomed preview
-- [ ] Camera tuning in good light: auto exposure settles slowly, gain scale of `s5k-tab` unconfirmed, no colour matrix
-- [x] `gts7xl-webcam`: front camera as `/dev/video42` for apps such as Telegram, runs only while read
-- [ ] Webcam: choose which camera it uses; other apps through PipeWire
-
-## Not started
-
-- [ ] Sensors: motion, compass and light chips sit on the SLPI bus (`sm8250.dtsi` has no `qcom-ssc-block-bus` node; no route proven or ruled out). Goal is native, minimal Android parts; no direct route known
-- [ ] Detect the keyboard cover closing: `gpio157`, `gpio110` and the MCU hall message do not change
-- [x] USB host mode: automatic roles, OTG VBUS, hubs, sticks, USB-C headset (0051-0054)
+- [ ] Fast charging: USB-C controller sometimes reads blank (`fe 00 00`), survived a reboot, cleared by a replug; cause unknown, charges at 5V while blank
+- [ ] Charging: input limit from CCIStat / BC1.2 without PD (PC port reads 1.4 A while CC says 500 mA)
 - [ ] USB-C: CCIC sends no detach interrupt while sourcing; covered by the VBUS guard, cause unknown
 - [ ] USB-C: charger input limit reads a sawtooth while the boost runs
 - [ ] USB-C: tray app (`org.gts7xl.usbmode`) check in Plasma; manual role swap (op 0x37) not done
-- [x] DP alt mode / HDMI: automatic, both orientations, 4K60, audio (0055-0059, 2026-11-07)
+- [ ] USB 3 on pin D: dwc3 built in, QMP a module, so dwc3 times out on deferred probe
 - [ ] DP: tablet as power source (hub without charger): firmware never discovers, Discover Identity jams the mailbox
 - [ ] DP: hub sometimes needs a power cycle after a tablet-side replug (phone recovers on the same hub)
-- [ ] USB 3 on pin D: dwc3 built in, QMP a module, so dwc3 times out on deferred probe
 - [ ] DP pin C (4 lanes): AUX fails after the QMP switches to DP-only
-- [ ] Suspend: wakes, but the screen stays black until reboot on the firmware framebuffer; targets masked on Arch
-- [ ] Retest GPU zap without the dynamic buffer hack, now that the memory map is right
 
-## Installer in boot
+## 5. Sound
 
-Decision: Linux or Android, not both. An installer in the boot image starts when no distro is found on `userdata`.
+- [ ] PulseAudio crashes when bluetoothd stops (use after free in its Bluetooth module, still in upstream master): report it
+- [ ] Plasma's "simultaneous output" may hang the desktop: switch it on again with the speakers present and an SSH shell open
+- [ ] Two of four amps did not take PAUSE when a stream closed (`Failed to set mailbox cmd 1`): do they play again after logging out and in?
+- [ ] `CAL_AMBIENT` reads back 0, stored value 29; unexplained
+- [ ] Root cause of the old distortion unknown. Now stock gain with the limiter in front, good by ear; S24 made audio barely audible, S16 kept
+- [ ] L5C mic rail is always on; tie it to capture
+- [ ] Bluetooth: test RFCOMM (headset microphone), BNEP and HID, built since the 7.4 configuration. HID over LE (UHID) works with an 8BitDo controller
 
-- [x] Stage 1 shows a touch interface through the native display, built by `rootfs/stage1/assemble.sh`
-- [x] Touch, Wi-Fi join and reboot from the installer
-- [x] Download the Alpine installer into RAM, check its hash, switch to it
-- [x] Wi-Fi: networks are listed from the initramfs
-- [x] Format `userdata`, download and unpack Arch, create the user, extract firmware
-- [x] Full wipe and install from the installer reaches GNOME, tested on the tablet with a locally served installer
-- [ ] Options, region and device information
-- [x] Desktop choice: GNOME, KDE and KDE Mobile run on the tablet
+## 6. Display and desktop
+
+- [ ] Confirm 120Hz on the Linux desktop: the last live check still showed 60Hz in use. It works in Android (0087, 0088)
+- [ ] Screen off when idle: noted before the native driver (the overlay only drew black). Check it again
+- [ ] Hestia: read the video clock (mvs0) during a stream with `tools/stream-report.sh` before patching iris. 22 ms per picture at 2800x1752, 16.7 ms needed
+- [ ] GNOME 51.1: the brightness fix for panels without EDID is an overlay here; send it upstream
+- [ ] GNOME auto-brightness drives the panel to full at 4-6 lux, so it is off; check the light sensor's scale
+- [ ] UPower reports a keyboard backlight that does not exist: gsd-power asserts
+- [ ] Tablet powered off at 2% battery (UPower action); Arch keeps the default
 - [ ] KDE Mobile feels laggy; low priority
-- [x] Wi-Fi uses the tablet's real address from `efs`, so the IP stays the same
 - [ ] Phosh: shell exits with Wayland protocol error 71 after start, at 60Hz and 120Hz; not offered by the installer
-- [x] Reinstall from the desktop
-- [ ] ztOS (github.com/Zerone-Laboratories/ztOS, GPL-3.0): build its GSI in CI and write a device layer for this tablet; listed in the installer as not ready
-- [x] Hold volume up at power on to open the installer
-- [x] Installer progress bars and rounded UI
-- [ ] Waydroid: enable binder in the kernel
-- [ ] `f2fs` as root filesystem, optional
+- [ ] Waydroid: binder in the kernel. v7.4 has only the Rust one (in progress, see `NOTES.md`)
 
-## Release
+## 7. Cameras
 
-- [ ] Run the full GitHub build
+- [ ] Rear camera: colour tuning, GPU debayer fails
+- [ ] Camera tuning in good light: auto exposure settles slowly, gain scale of `s5k-tab` unconfirmed, no colour matrix
+- [ ] Ultrawide camera tuning (colours/geometry a little off)
+- [ ] Focus motor powers down when its device closes, so a manual position only holds while something keeps it open
+- [ ] Webcam: choose which camera it uses; other apps through PipeWire
+
+## 8. Sensors, pen, keyboard, GPS
+
+- [ ] Second light sensor, RGB and `bridge_driver_0` never probe on the sensor DSP; probably a missing rail. Read [docs/sensors.md](docs/sensors.md), "Power rails", before touching one
+- [ ] S Pen: no garage reply (orientation) seen from the rear dock yet (check with `dump=1` while docked, 0097)
+- [ ] S Pen Pro: handle its `13` and `ff....` events
+- [ ] S Pen rotation actions, as Samsung uses for camera zoom: check which pens report it, add to Galaxy Companion
+- [ ] Folding the keyboard behind the tablet is not seen as tablet mode
+- [ ] GPS on a tablet that ran the AOSP build: its `vendor` has no `gpsd`, so `gts7xl-gnss` restarts every 5 s. The stock one is needed
+- [ ] Fingerprint (TrustZone TA): stuck, see [HELP.md](HELP.md)
+
+## 9. Installer, updates and release
+
+- [ ] Updates through a clean `pacman -Syu` (kernel and boot image as packages), no reinstalls. Worked once, to 7.4-rc5; a source for this kernel is in progress, see `NOTES.md`
+- [ ] Run the full GitHub build for v7.4
 - [ ] Test the TWRP zip end to end on a wiped tablet
 - [ ] Test the Odin package
 - [ ] Test a LineageOS `vendor`
+- [ ] btrfs as the default root filesystem (written, untested: subvolumes @ @home @snapshots @log @pkg, zstd:1)
+- [ ] Snapshots (e.g. before each upgrade); rescue mode can roll back or boot another snapshot (written, untested: snapper + snap-pac, Vol Up rescue menu, rollback/undo, boot image follows the snapshot)
+- [ ] Encryption: password plus hardware-backed key; the user's login password can unlock it; unlock from a login-style screen at boot (written, untested: LUKS2 aes-xts + argon2id, optional in the installer, stage 1 password screen, then autologin)
+- [ ] Keep the LUKS password in step when the login password changes (PAM hook)
+- [ ] Hardware-backed key: TrustZone keymaster through QSEECOM, as an extra LUKS2 keyslot (research; rate-limited guesses, key never leaves the TEE; no password-free unlock while the bootloader is unlocked)
+- [ ] Recovery on a new kernel (mainline 7.x + stage 1, or TWRP on 6.x): writable btrfs, log replay; 4.19 stays read-only
+- [ ] Options, region and device information in the installer
+- [ ] ztOS (github.com/Zerone-Laboratories/ztOS, GPL-3.0): build its GSI in CI and write a device layer for this tablet; listed in the installer as not ready
+- [ ] `f2fs` as root filesystem, optional
 
-## Cleanup
+## 10. Small things
 
+- [ ] `su -c` fails on the tablet
+- [ ] `reboot-recovery` failed once; emergency combo is the reliable path
+- [ ] Check UFS `ufshcd_query_attr` errors and `DSI PLL lock failed` warning seen at boot during mic work
+- [ ] kwin "Atomic commit failed: EBUSY", 2-22 per boot, only during use (2026-11-04)
+- [ ] Green panel once with the HDMI hub attached at boot; not looked at since the clean handoff (0078)
 - [ ] Remove `.noswitch`
 - [ ] Remove or keep `gts7xl-early-log`, which writes the kernel log to `/var/lib/gts7xl/early`
 - [ ] Decide `i2c9` speed (100kHz test value still set)
 - [ ] Package the Krita `lcms2` link properly
-
-## Restoring Android
-
-Restore `boot`, `dtbo` and `cache` from `backup/partitions`, then format `userdata`.
-
-## System and updates (user, 2026-11-14)
-
-- [ ] btrfs as the default root filesystem (written, untested: subvolumes @ @home @snapshots @log @pkg, zstd:1)
-- [ ] Snapshots (e.g. before each upgrade); rescue mode can roll back or boot another snapshot (written, untested: snapper + snap-pac, Vol Up rescue menu, rollback/undo, boot image follows the snapshot)
-- [x] TWRP that reads btrfs + LUKS: `twrp-linux/` (lineage 4.19.325 kernel + btrfs, cryptsetup/btrfs from Alpine, `linux-data`), read-only
-- [ ] Recovery on a new kernel (mainline 7.x + stage 1, or TWRP on 6.x): writable btrfs, log replay; 4.19 stays read-only
-- [ ] Updates through a clean `pacman -Syu` (kernel and boot image as packages), no reinstalls
-- [ ] Encryption: password plus hardware-backed key; the user's login password can unlock it; unlock from a login-style screen at boot (written, untested: LUKS2 aes-xts + argon2id, optional in the installer, stage 1 password screen, then autologin)
-- [ ] Keep the LUKS password in step when the login password changes (PAM hook)
-- [ ] Hardware-backed key: TrustZone keymaster through QSEECOM, as an extra LUKS2 keyslot (research; rate-limited guesses, key never leaves the TEE; no password-free unlock while the bootloader is unlocked)
-
-## Missing internals (polish, not blocking)
-
-> [!NOTE]
-> **Nothing here blocks daily use.** Stuck items with details: [HELP.md](HELP.md). The tablet already boots, displays, charges, does Wi-Fi/BT/audio/pen/cameras and sleeps.
-> These are the remaining internal pieces stock One UI runs and we don't yet, or that need reverse engineering to be *perfect*.
-> Mostly battery life and polish; none of them is a big, life-changing feature.
->
-> **Subsystems stock runs that we don't** (main suspect for sleep at ~130 mA vs stock 15–30 mA):
-> - [ ] IPA (`ipa_fws` + `ipa_uc`): driver port for sm8250 in progress; TZ refuses the PAS load until the hardware is set up
-> - [ ] NPU: no mainline driver; needs npucc/GDSC power-up before TZ accepts the firmware
-> - [ ] CVP: firmware boots through a test loader, no driver yet
-> - [ ] SPSS (secure processor) and Venus (video codec): not started
->
-> **Sleep**
-> - [ ] Display RSC mode 2 in runtime suspend: works, not committed yet
-> - [ ] `deep` suspend like stock (we use s2idle); CX/AOSS collapse still never reached
-> - [ ] Wi-Fi staying connected in sleep (stock keeps WoW)
->
-> **Reverse engineering / tuning**
-> - [ ] Main mic through the TX macro (stock routing captured: DMIC3→DEC0, DMIC1→DEC1)
-> - [ ] PPS direct charging through the PCA9468 charge pump (stock sequence captured)
-> - [ ] Fingerprint (TrustZone TA)
-> - [ ] Ultrawide camera tuning (colours/geometry a little off)
-> - [ ] HDMI on the second DP pin mapping
-> - [ ] Magnetometer calibration
-> - [ ] S Pen rotation actions and pairing flow
+- [ ] Minimal repo: strip what is no longer used, when the user decides it is time

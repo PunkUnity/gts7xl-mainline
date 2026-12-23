@@ -41,7 +41,10 @@ Steps 1 to 4 passed on v7.4 (2026-12-23). Not run on v7.4 yet:
 
 5. Turn the screen off and on about 50 times with the power key. Watch for a black or half picture. This checks the shorter panel waits (HZ=1000) and the DSI PHY clock patch (0075).
 6. Power off with `systemctl poweroff`. The tablet must stay off.
-7. Sleep and wake: close the cover, wait a minute, open it. Picture, touch, keyboard, Wi-Fi and sensors must come back.
+7. Sleep and wake: close the cover, wait a minute, open it. Picture, touch, keyboard, Wi-Fi and sensors must come back. Save your work first: one tablet did not wake up on the kernel before (TODO.md). If the sleep targets were masked there, this turns sleep on again; the same line with `mask` turns it off:
+
+       sudo systemctl unmask sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target 
+
 8. Direct charging: a PPS charger, battery below 80 %.
 9. A picture and sound over HDMI, through a hub with its own charger.
 
