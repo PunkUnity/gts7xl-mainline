@@ -100,6 +100,33 @@ Read against this repository at ec80155. Nothing new was run on the tablet.
 - If it ever comes back: UFS VCC is next. KLUDG4UHDB-B2D1 (UFS 3.1) runs at 2.960 V, stock lowers 3.x devices to 2.504 V after detection.
 - Taint 512 (a WARN) is set on every boot, before and after 0106; source: see 2026-12-23.
 
+## 2026-12-06 later: suspend, apps side cleaned up, CX still not collapsing
+
+- SLPI crash on resume fixed: the SLPI calls the sensor file service (`gts7xl-sensord-fs`, FastRPC reverse calls) during suspend; frozen, sensor_process crashed. gts7xl-sleep now stops it with the sensor streams. 60 s suspend: ADSP 62 s, SLPI 59.7 s, CDSP asleep, no crash; sensors come back.
+- 10 min suspend with all three DSPs asleep the whole time: 27.5 mAh = 164 mA, aosd/cxsd/ddr 0. Stock One UI sleeps at 15-30 mA.
+- Measuring: dmesg time and `sleep` stop in s2idle (sleeptest.sh now waits on suspend_stats/success).
+- What Linux really asks for in s2idle (print inside rpmh_flush, tools/sleep-debug/rpmh-sus-debug.diff): cx.lvl=2, mx.lvl=2 left. Snapshots from notifiers ran before suspend_noirq and showed stale xo/cx/mmcx votes.
+  * genpd keeps performance states through system suspend: UFS (runtime active) and camcc/dispcc (required-opps, no runtime PM) held CX/MMCX at 64. Patch 0105 drops/restores them in genpd_finish_suspend/resume.
+  * rpmhpd votes CX at its enable corner (index 2, first level >= MIN_SVS) while the CX genpd is on, and CX stays on because gcc GDSCs (ufs_card, hlos1_vote_mmnoc_*) are pinned: gcc and gpucc never reach sync_state, blocked by `3d6a000.gmu` (msm uses the node without binding a driver). Same bug as portareos #505 (SM8550), fixed there with Akhil P Oommen's RFT "drm/msm: Attach a driver to GMU" (5 patches); with that plus PCIe/LPASS fixes they reached cxsd/aosd/ddr at 23 mA. Forcing genpd sync (tools/sleep-debug/gsync) here: sleep set fully empty (no xo/cx/mx/mmcx/BCM), but aosd/cxsd still 0. Next: real `printf 1 > .../state_synced` for gcc+gpucc (also releases bootloader clocks), then the GMU driver series.
+- 0104 (from armada 0568): CPU DDR votes active-only. No change in counters on its own.
+- Ruled out this round: QDSS clock off via QMP, volt_flr zero_temp off (cx/mx/ebi), XO clock buffers (lnbclk/rfclk/divclk) off in sleep (stock never votes them either), regulator sleep modes like stock (LPM): no drain change at 164 mA. ddr.lvl/qphy.lvl sleep 0 crashed in suspend (stock doesn't vote them).
+- Stock regulators: most LDOs `qcom,init-mode LPM`, S8C retention; our DT has every rail HPM/PWM forever. Worth porting later (needs UFS supplies in DT first: vcc L17A, vccq L6A, vccq2 S4A).
+- Rerun with the apps side clean (genpd fix + real `printf 1 > state_synced` for gcc and gpucc): aosd/cxsd/ddr still 0, drain unchanged (164 mA). Display RSC mode 2 on top (ported into msm_mdss runtime PM): entry/exit work, still 0, and on wake only half the panel came back: reverted. So the remaining holder is not the apps DRV and not the display RSC. Left: subsystems stock boots and we don't (IPA, SPSS, NPU, CVP, Venus), now testable since all three DSPs sleep.
+
+## 2026-12-06: suspend, ADSP held awake by speaker playback
+- Kernel 7.4.0-rc5-gts7xl-1. Sleep helpers (gts7xl-sleep hook, gts7xl-audio-sleep) were missing on this rootfs (image predates them): installed by hand, still aosd/cxsd/ddr 0. SLPI crashes on resume when the hook stops sensord (sensor_process fatal, auto-recovers).
+- Bisected with audio-up disabled at boot (drop-in, removed again), qcom_stats adsp after each step, 10 s windows:
+  * DSPs only, q6/apr modules, card, mixer routes: ADSP sleeps 100 %.
+  * 1 s capture (hw:0,1, VA macro): ADSP sleeps again afterwards.
+  * 1 s speaker playback (hw:0,0, MultiMedia1 -> PRIMARY_TDM_RX_0 -> cs35l41 x4): ADSP never sleeps again, until reboot. Same with the amps runtime-suspended, and with the card and q6 modules unloaded.
+  * No IPC traffic to the ADSP afterwards (held, not woken). No LPASS clock in the clk tree held; VA macro/LPI votes drop correctly (clk_summary read earlier was stale).
+- Tried: BE .shutdown that sets PRI_TDM_IBIT to 0 (same as Val Packett's "ASoC: qcom: sm8250: shut down MI2S/TDM AFE port clocks", v2 5/6, which fixes the same symptom on SM8350 MI2S). On our TDM path: no change. q6afe vote-handle fix (v2 1/6) is already in 7.4. Shutdown order is port stop -> clock off; command accepted.
+- Kona firmware has no DSPPM (624) or sysmon (634) SMEM items, only 606/613 sleep stats (scratchpad dspstats.ko), so the SM8550 method (retroforge #46: sysmon sleep latency -> QSH BLE hub) doesn't apply; no qsh_ble in our ADSP/SLPI firmware.
+- Stopping the ADSP via remoteproc with LPASS clients loaded hard-resets the tablet (same as retroforge's report).
+- Others: pocknix (Retroid Pocket 5, SM8250) gets bi_tcxo to 0 with camcc + dsi_phy fixes (we have both as 0075/0077), still cxsd 0; their maintainer: "ADSP is the last thing keeping CX up on sm8250", nobody has full collapse on SM8250 yet. SM8550 needed LPI pinctrl pm_runtime_force_suspend across system sleep (lore 2026-11-12) for CX; port that too.
+- Next: what stays on in the ADSP after TDM playback (LPAIF/TDM HW state, port slot-mapping/custom header params, cs35l41 TDM TX return lane); try playback through a different BE (MI2S) to tell TDM from RX in general; LPI force-suspend patch; SLPI (sensord streams keep it awake).
+- 2026-12-06 kernel gts7xl-18 (CI run 47583986328, 0101-0103): ADSP now sleeps in suspend (~63 s of 60 s test, was 0). aosd/cxsd/ddr still 0. Next blocker: SLPI only 3.5 s asleep + sensor_process crash on resume (hook kills sensord). Fix: stop sensor streams cleanly before sleep, retest.
+
 ## 2026-12-05 night: Linux 7.4-rc5 through `pacman -Syu`
 
 - Kernel branch `gts7xl-7.4` (src/linux, worktree src/linux-74): v7.4-rc5 + our series, 99 of 101 applied (0075 UFS lane clocks and 0083 drm fence BUG dropped: upstream fixed both), max77705 PASS2 conflict resolved to upstream, misc/Makefile context, plus one fix: s5k-tab pad ops take `struct v4l2_subdev_client_info` (v7.4 API). Built with the tablet's config + olddefconfig, LOCALVERSION -1 -> 7.4.0-rc5-gts7xl-1; initramfs = the flashed one with mods/ swapped for 7.4 Wi-Fi modules (scratch swapmods.sh, same selection as stage1/assemble.sh).
@@ -159,6 +186,7 @@ Read against this repository at ec80155. Nothing new was run on the tablet.
 - 10.5 V ceiling, target 3 A, 61 % (VBAT 4.14-4.29 V): ~4.9 A into the battery (~21 W), die 48 C, batt 28.7 C, charger in current limit at its 3 A. The PCA9468 IIN ADC under-reads at this level (1.25 A shown, ~2.5 A real from battery power); in the 2.5 A run it matched. The controller must cross-check with the fuel gauge before this runs unattended.
 - 45 W (stock max_charging_charge_power 0xafc8, dc_step_chg_val_iout 8 A at the battery) needs a PPS source of ~4.5 A: a 5 A e-marked cable and a charger whose APDO goes that high. This charger/cable offer 3 A on every PDO, so ~25 W is the ceiling here; MAX77705_PPS_MAX_MA (3 A) would need raising for more.
 - Device image for the companion app (user's idea, agreed with its owner): Samsung Settings' DeviceImageManager (com.samsung.android.settings.deviceinfo.aboutphone.deviceimage) receives it from another app; SCPMAgent (com.samsung.android.scpm, user's pointer) is the source: SecSettings registers with it (app id s5d189ajvs, broadcast com.samsung.android.scpm.product.UPDATE.s5d189ajvs, ProductDataSet: modelName, image_url per resolution, saved as DeviceImage.png). SCPM's ProductApi calls the ODM/DOS endpoint /pki/v2/products/fetch-by-model-names-and-colors on a host from https://ers.samsungcloud.com/ers/v1/endpoints, which answers 400 'Invalid format - x-sc-app-id' without Samsung's client headers. Next: decompile SCPMAgent (jadx) for the headers and body.
+
 ## 2026-12-02 early: fingerprint, legacy load vs QTEE (continued)
 
 - Stock libQSEEComAPI recorded in the chroot (`fingerprint/qsee-record.c`: fake /dev/qseecom + fake ION): version query (ioctl 10), loaded query (15), image from ION heap 19 (qseecom_ta_mem), LOAD_APP (7) with mdt_len 7464 / img_len 17994526 = .mdt + .b00-.b07 back to back (same as ours), sb 4198400 from heap 27 + SET_MEM_PARAM (8). No fallback when the load fails.
@@ -196,6 +224,34 @@ Test build lives in src/linux-clean (not committed): qcomtee patches, MAX_INBOUN
 - Suspend: old kernel showed `geni_i2c ... -13` floods on i2c-5 (touch) and i2c-9 (pogo) and pogo `header read failed: -6` after cover close; new kernel clean on rtcwake, cover close still to test. Debug WARN_ONCE in geni_i2c_xfer in the test build (src/linux-clean, not committed).
 
 List: GNOME cover sleep, keyboard/touchpad after sleep, brightness, mics, magnetometer, DP over USB-C, fast charging (25 W PPS), Galaxy Companion profile + KDE frontend, fingerprint (stock TA and libs), GNSS on AOSP vendor.
+
+## 2026-11-08: cover sleep and wake
+- The Book Cover Keyboard sends POGO_ID_HALL packets: 3 = closed over the screen, 2 = open (folded behind also reads 2), 1 appears briefly while closing. The pogo driver reports SW_LID from them (patch 0062).
+- gpio157 (stock flip-cover hall) never toggled with this cover. Its SW_LID node is gone (0063) because UPower follows only the first lid switch and so ignored the keyboard.
+- Suspend aborted on dw9807 VCM (-ENXIO from writes to a runtime-suspended, unpowered lens). Fixed with pm_runtime_force_suspend/resume (0061).
+- The pogo IRQ (gpio31, PDC 69) is a wakeup source while the keyboard is attached: opening the cover wakes the tablet.
+
+## 2026-11-08: GNSS as a service, Waydroid kernel bits
+- gnss/ builds gnss-hal and the libhardware_legacy stand-in for bionic with clang + lld, linked against generated stubs, so CI needs no Android files. Tested on the tablet: identical behaviour.
+- gts7xl-gnss-extract builds /var/lib/gts7xl-gnss/root from super (vendor + system, runtime APEX payload) following DT_NEEDED from gpsd and the HAL: 33 files, 18 MB, 0.4 s. It refuses to rebuild while anything is mounted inside.
+- gts7xl-gnss: Unix socket /run/gts7xl-gnss/nmea.sock (GeoClue `[network-nmea] nmea-socket`, conf.d drop-in). Starts gpsd + HAL on the first client, stops 15 s after the last; mirrors gpsd's power file onto TLMM 91 with gpioset. Verified: GeoClue connects, chip on/off. Indoors no fix in 45 s, so GeoClue used Wi-Fi/IP.
+- GeoClue needs an agent for desktop apps: geoclue-demo-agent autostarts but needs libnotify (now installed).
+- Kernel: ANDROID_BINDER_IPC + BINDERFS (devices via binderfs), PSI, nftables NAT/masq/compat as modules. binderfs mounts on #83.
+- Overlay copies left /usr, /etc and others at 775 (checkout umask 002), hence pacman's "directory permissions differ" warnings; installers now clear go-w on overlay dirs.
+- One-off boot hang on 2026-11-08 (kernel #82 + GNSS DT): no "Run /init", stalled after 1.9 s; the same image booted fine next time. Watch for repeats.
+
+## 2026-11-08: video codec, power profiles, Waydroid network
+- Venus: mainline drops qcom,sm8250-venus from venus when CONFIG_VIDEO_QCOM_IRIS is set, so qcom_iris drives it (venus bind gave a silent -ENODEV from driver matching). Firmware venus.mdt + .b00-.b10, .b19 from apnhlos (firstboot video()). First iris load gave -ELOOP for venus.b19 on every firmware path, and later loads were fine; seen right after swapping a debug venus module, so not reproduced. Watch after a clean boot.
+- Waydroid had no internet: netd needs IP_MULTIPLE_TABLES, legacy xtables (NETFILTER_XTABLES_LEGACY + IP(6)_NF_IPTABLES_LEGACY for filter/mangle/raw), owner/mark/quota/... matches, NFLOG, XFRM_USER. Then it works at full speed.
+- KDE's power profile switch: tuned-ppd + gts7xl-power. PowerDevil only looks for a PPD service at startup.
+- The iris -ELOOP was real, also on a clean boot: iris loads its firmware inside open() of the video node, so the firmware lookups nest in the open's path walk and share its symlink budget (MAXSYMLINKS 40). Each of up to 4 search paths per segment crosses /lib -> usr/lib, so by venus.b19 the budget is gone. Fix: firmware_class.path=/usr/lib/firmware on the kernel command line, a direct path without a symlink. 1080p round trip clean afterwards, no -40.
+- CDSP: patch 0066, firmware cdsp.* from apnhlos (firstboot video()); FASTRPC_IOCTL_INIT_ATTACH succeeds on /dev/fastrpc-cdsp.
+
+## 2026-11-07: installer black screen, speakers, slow KDE start
+- Installer black screen since the DP patches: msm waits for the DP controller, whose chain (QMP combo PHY, PS5169, gpio-sbu-mux, max77705_usbc, aux bridges) was missing from the installer's /mods. assemble.sh now ships it.
+- Speakers missing on a fresh install: audio-up raced PulseAudio's start. It now retries each load.
+- KDE splash 32 s: PulseAudio's bluez5 module starts GStreamer, and libgstvulkan's init hangs ~30 s early in boot (it's fast later). A pulseaudio drop-in whitelists core/base/good plugins with its own registry. Splash is now 5 s.
+- gts7xl-spen retries Pair/Connect every 5 s and keeps LE discovery running while the pen isn't connected; a stale bond after a reinstall makes this loop forever. To do: pair only on dock or on request.
 
 ## 2026-11-04
 - SLPI sensor bisect (configs and registry entries removed, 60-70 s per run): crash at t+10 s with every set except bridge_driver_0 + pah_8011 + veml3328 all removed (no crash, twice). Any two of those still crash. With all three gone: no crash but `--list` shows 0 sensors. Backup of the original registry and configs on the tablet: /var/lib/gts7xl-sensord-backup; restored afterwards.
@@ -263,57 +319,3 @@ List: GNOME cover sleep, keyboard/touchpad after sleep, brightness, mics, magnet
 - Type-C driver: first attach works (host + sink, charges through the hub); replug fails because IRQ 156 storms and gets disabled (pre-existing, every boot). Edge trigger loses mailbox replies (-110).
 - Next: find the re-asserting CCIC source, base on the S8+ driver, add a mailbox lock with charge-control.
 - Green panel once with the HDMI hub attached at boot; plug hubs in after boot until known.
-
-## 2026-11-07: installer black screen, speakers, slow KDE start
-- Installer black screen since the DP patches: msm waits for the DP controller, whose chain (QMP combo PHY, PS5169, gpio-sbu-mux, max77705_usbc, aux bridges) was missing from the installer's /mods. assemble.sh now ships it.
-- Speakers missing on a fresh install: audio-up raced PulseAudio's start. It now retries each load.
-- KDE splash 32 s: PulseAudio's bluez5 module starts GStreamer, and libgstvulkan's init hangs ~30 s early in boot (it's fast later). A pulseaudio drop-in whitelists core/base/good plugins with its own registry. Splash is now 5 s.
-- gts7xl-spen retries Pair/Connect every 5 s and keeps LE discovery running while the pen isn't connected; a stale bond after a reinstall makes this loop forever. To do: pair only on dock or on request.
-
-## 2026-11-08: cover sleep and wake
-- The Book Cover Keyboard sends POGO_ID_HALL packets: 3 = closed over the screen, 2 = open (folded behind also reads 2), 1 appears briefly while closing. The pogo driver reports SW_LID from them (patch 0062).
-- gpio157 (stock flip-cover hall) never toggled with this cover. Its SW_LID node is gone (0063) because UPower follows only the first lid switch and so ignored the keyboard.
-- Suspend aborted on dw9807 VCM (-ENXIO from writes to a runtime-suspended, unpowered lens). Fixed with pm_runtime_force_suspend/resume (0061).
-- The pogo IRQ (gpio31, PDC 69) is a wakeup source while the keyboard is attached: opening the cover wakes the tablet.
-
-## 2026-11-08: GNSS as a service, Waydroid kernel bits
-- gnss/ builds gnss-hal and the libhardware_legacy stand-in for bionic with clang + lld, linked against generated stubs, so CI needs no Android files. Tested on the tablet: identical behaviour.
-- gts7xl-gnss-extract builds /var/lib/gts7xl-gnss/root from super (vendor + system, runtime APEX payload) following DT_NEEDED from gpsd and the HAL: 33 files, 18 MB, 0.4 s. It refuses to rebuild while anything is mounted inside.
-- gts7xl-gnss: Unix socket /run/gts7xl-gnss/nmea.sock (GeoClue `[network-nmea] nmea-socket`, conf.d drop-in). Starts gpsd + HAL on the first client, stops 15 s after the last; mirrors gpsd's power file onto TLMM 91 with gpioset. Verified: GeoClue connects, chip on/off. Indoors no fix in 45 s, so GeoClue used Wi-Fi/IP.
-- GeoClue needs an agent for desktop apps: geoclue-demo-agent autostarts but needs libnotify (now installed).
-- Kernel: ANDROID_BINDER_IPC + BINDERFS (devices via binderfs), PSI, nftables NAT/masq/compat as modules. binderfs mounts on #83.
-- Overlay copies left /usr, /etc and others at 775 (checkout umask 002), hence pacman's "directory permissions differ" warnings; installers now clear go-w on overlay dirs.
-- One-off boot hang on 2026-11-08 (kernel #82 + GNSS DT): no "Run /init", stalled after 1.9 s; the same image booted fine next time. Watch for repeats.
-
-## 2026-11-08: video codec, power profiles, Waydroid network
-- Venus: mainline drops qcom,sm8250-venus from venus when CONFIG_VIDEO_QCOM_IRIS is set, so qcom_iris drives it (venus bind gave a silent -ENODEV from driver matching). Firmware venus.mdt + .b00-.b10, .b19 from apnhlos (firstboot video()). First iris load gave -ELOOP for venus.b19 on every firmware path, and later loads were fine; seen right after swapping a debug venus module, so not reproduced. Watch after a clean boot.
-- Waydroid had no internet: netd needs IP_MULTIPLE_TABLES, legacy xtables (NETFILTER_XTABLES_LEGACY + IP(6)_NF_IPTABLES_LEGACY for filter/mangle/raw), owner/mark/quota/... matches, NFLOG, XFRM_USER. Then it works at full speed.
-- KDE's power profile switch: tuned-ppd + gts7xl-power. PowerDevil only looks for a PPD service at startup.
-- The iris -ELOOP was real, also on a clean boot: iris loads its firmware inside open() of the video node, so the firmware lookups nest in the open's path walk and share its symlink budget (MAXSYMLINKS 40). Each of up to 4 search paths per segment crosses /lib -> usr/lib, so by venus.b19 the budget is gone. Fix: firmware_class.path=/usr/lib/firmware on the kernel command line, a direct path without a symlink. 1080p round trip clean afterwards, no -40.
-- CDSP: patch 0066, firmware cdsp.* from apnhlos (firstboot video()); FASTRPC_IOCTL_INIT_ATTACH succeeds on /dev/fastrpc-cdsp.
-## 2026-12-06: suspend, ADSP held awake by speaker playback
-- Kernel 7.4.0-rc5-gts7xl-1. Sleep helpers (gts7xl-sleep hook, gts7xl-audio-sleep) were missing on this rootfs (image predates them): installed by hand, still aosd/cxsd/ddr 0. SLPI crashes on resume when the hook stops sensord (sensor_process fatal, auto-recovers).
-- Bisected with audio-up disabled at boot (drop-in, removed again), qcom_stats adsp after each step, 10 s windows:
-  * DSPs only, q6/apr modules, card, mixer routes: ADSP sleeps 100 %.
-  * 1 s capture (hw:0,1, VA macro): ADSP sleeps again afterwards.
-  * 1 s speaker playback (hw:0,0, MultiMedia1 -> PRIMARY_TDM_RX_0 -> cs35l41 x4): ADSP never sleeps again, until reboot. Same with the amps runtime-suspended, and with the card and q6 modules unloaded.
-  * No IPC traffic to the ADSP afterwards (held, not woken). No LPASS clock in the clk tree held; VA macro/LPI votes drop correctly (clk_summary read earlier was stale).
-- Tried: BE .shutdown that sets PRI_TDM_IBIT to 0 (same as Val Packett's "ASoC: qcom: sm8250: shut down MI2S/TDM AFE port clocks", v2 5/6, which fixes the same symptom on SM8350 MI2S). On our TDM path: no change. q6afe vote-handle fix (v2 1/6) is already in 7.4. Shutdown order is port stop -> clock off; command accepted.
-- Kona firmware has no DSPPM (624) or sysmon (634) SMEM items, only 606/613 sleep stats (scratchpad dspstats.ko), so the SM8550 method (retroforge #46: sysmon sleep latency -> QSH BLE hub) doesn't apply; no qsh_ble in our ADSP/SLPI firmware.
-- Stopping the ADSP via remoteproc with LPASS clients loaded hard-resets the tablet (same as retroforge's report).
-- Others: pocknix (Retroid Pocket 5, SM8250) gets bi_tcxo to 0 with camcc + dsi_phy fixes (we have both as 0075/0077), still cxsd 0; their maintainer: "ADSP is the last thing keeping CX up on sm8250", nobody has full collapse on SM8250 yet. SM8550 needed LPI pinctrl pm_runtime_force_suspend across system sleep (lore 2026-11-12) for CX; port that too.
-- Next: what stays on in the ADSP after TDM playback (LPAIF/TDM HW state, port slot-mapping/custom header params, cs35l41 TDM TX return lane); try playback through a different BE (MI2S) to tell TDM from RX in general; LPI force-suspend patch; SLPI (sensord streams keep it awake).
-- 2026-12-06 kernel gts7xl-18 (CI run 47583986328, 0101-0103): ADSP now sleeps in suspend (~63 s of 60 s test, was 0). aosd/cxsd/ddr still 0. Next blocker: SLPI only 3.5 s asleep + sensor_process crash on resume (hook kills sensord). Fix: stop sensor streams cleanly before sleep, retest.
-
-## 2026-12-06 later: suspend, apps side cleaned up, CX still not collapsing
-
-- SLPI crash on resume fixed: the SLPI calls the sensor file service (`gts7xl-sensord-fs`, FastRPC reverse calls) during suspend; frozen, sensor_process crashed. gts7xl-sleep now stops it with the sensor streams. 60 s suspend: ADSP 62 s, SLPI 59.7 s, CDSP asleep, no crash; sensors come back.
-- 10 min suspend with all three DSPs asleep the whole time: 27.5 mAh = 164 mA, aosd/cxsd/ddr 0. Stock One UI sleeps at 15-30 mA.
-- Measuring: dmesg time and `sleep` stop in s2idle (sleeptest.sh now waits on suspend_stats/success).
-- What Linux really asks for in s2idle (print inside rpmh_flush, tools/sleep-debug/rpmh-sus-debug.diff): cx.lvl=2, mx.lvl=2 left. Snapshots from notifiers ran before suspend_noirq and showed stale xo/cx/mmcx votes.
-  * genpd keeps performance states through system suspend: UFS (runtime active) and camcc/dispcc (required-opps, no runtime PM) held CX/MMCX at 64. Patch 0105 drops/restores them in genpd_finish_suspend/resume.
-  * rpmhpd votes CX at its enable corner (index 2, first level >= MIN_SVS) while the CX genpd is on, and CX stays on because gcc GDSCs (ufs_card, hlos1_vote_mmnoc_*) are pinned: gcc and gpucc never reach sync_state, blocked by `3d6a000.gmu` (msm uses the node without binding a driver). Same bug as portareos #505 (SM8550), fixed there with Akhil P Oommen's RFT "drm/msm: Attach a driver to GMU" (5 patches); with that plus PCIe/LPASS fixes they reached cxsd/aosd/ddr at 23 mA. Forcing genpd sync (tools/sleep-debug/gsync) here: sleep set fully empty (no xo/cx/mx/mmcx/BCM), but aosd/cxsd still 0. Next: real `printf 1 > .../state_synced` for gcc+gpucc (also releases bootloader clocks), then the GMU driver series.
-- 0104 (from armada 0568): CPU DDR votes active-only. No change in counters on its own.
-- Ruled out this round: QDSS clock off via QMP, volt_flr zero_temp off (cx/mx/ebi), XO clock buffers (lnbclk/rfclk/divclk) off in sleep (stock never votes them either), regulator sleep modes like stock (LPM): no drain change at 164 mA. ddr.lvl/qphy.lvl sleep 0 crashed in suspend (stock doesn't vote them).
-- Stock regulators: most LDOs `qcom,init-mode LPM`, S8C retention; our DT has every rail HPM/PWM forever. Worth porting later (needs UFS supplies in DT first: vcc L17A, vccq L6A, vccq2 S4A).
-- Rerun with the apps side clean (genpd fix + real `printf 1 > state_synced` for gcc and gpucc): aosd/cxsd/ddr still 0, drain unchanged (164 mA). Display RSC mode 2 on top (ported into msm_mdss runtime PM): entry/exit work, still 0, and on wake only half the panel came back: reverted. So the remaining holder is not the apps DRV and not the display RSC. Left: subsystems stock boots and we don't (IPA, SPSS, NPU, CVP, Venus), now testable since all three DSPs sleep.
