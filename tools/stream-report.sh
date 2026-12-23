@@ -53,6 +53,22 @@ done | sort -rn | head -n 5 | sed 's/^/degrees C: /'
 command -v powerprofilesctl >/dev/null && echo "power profile: $(timeout 5 powerprofilesctl get 2>/dev/null)"
 free -m | sed -n 1,3p
 
+# The video chip's clock and its memory reservation; only root may read them.
+if [ -n "$P" ] && [ -t 0 ]; then
+    echo "The video chip's speed needs your tablet password (it only reads):"
+    C=/sys/kernel/debug/clk/clk_summary
+    if sudo test -r "$C"; then
+        for _ in $(seq 20); do
+            sudo cat "$C" | awk '$1 == "video_cc_mvs0_clk" {printf "%d ", $5 / 1000000}'
+            sleep 0.2
+        done
+        echo "MHz, video chip, 20 readings"
+        sudo grep aa00000 /sys/kernel/debug/interconnect/interconnect_summary | sort | uniq -c | head -n 12
+    else
+        echo "not readable"
+    fi
+fi
+
 say "3/5 Hestia's threads"
 if [ -n "$P" ]; then
     top -H -b -d 3 -n 2 -p "$P" | awk '/^top/{n++} n==2' | sed -n '3p;7,19p'

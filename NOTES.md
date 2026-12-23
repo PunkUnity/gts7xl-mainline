@@ -7,6 +7,8 @@ Short dated findings, newest first. Status lives in README.md.
 - First stream from the PC over the home network: paired, picture up, the controller is connected. Wukong's benchmark ran for two minutes with visible stutter.
 - Hestia's log: "decoder 317 ms behind: dropping 19 frames for a keyframe", 32 more lines like it, 57 keyframe requests, audio buffer dry 4 times. Frames were assembled within milliseconds, so the holdup is in decoding on the tablet, not in the network.
 - Not known yet: which decoder was in use (iris through v4l2h264dec, or software), picture size and rate, clocks under load. Hestia feeds one frame and waits for its picture (100 ms limit), so every slow or missing picture delays the next ones.
+- Report of that stream: v4l2h264dec, 2800x1752@60, 22.2 ms per picture against a budget of 16.7 ms, 61 pipeline reopens, no packet loss. Hestia reopens its pipeline after each dropped backlog and backs off its keyframe requests (to be fixed in the Hestia project).
+- iris: the clock follows how fast input is queued, so a client that waits for each picture can hold it at 240 MHz; the bandwidth vote is fixed at 30 fps and drops when no input is pending. Same code in mainline and linux-next (2026-12-22). Not proven to be the cause of the 22 ms: each new pipeline runs its first second at 444 MHz, and the vendor driver counts four VPP pipes, which gives about 11 ms at 240 MHz. Read the mvs0 clock during a stream before patching.
 - Next: tools/stream-report.sh on the tablet during a stream. The first stream's report is kept on the tablet: ~/.local/share/hestia-rs/reports/stream-20261223-050923.txt.
 
 ## 2026-12-23: no sound in Plasma Mobile, and a hang in its sound settings
