@@ -8,7 +8,9 @@ State on 2026-12-25, all on 7.4.0-gts7xl-2:
 
 - Waydroid 1.6.3 with LineageOS 20 works on the tablet, with touch and a controller. Touch with a controller needed the extra file of 2.5.
 - DroidLoom release 71 ran on the tablet. Its screen keyboard never opened in Plasma, see 3.7.
-- Our own packages, waydroid 1.6.3-1.1 and droidloom-runtime 0.1.0-73.1, are installed since 2026-12-24. The Waydroid service starts with them. Not tested: Android itself was not started with either.
+- Waydroid is the official 1.6.3-1 plus the file of 2.5. Android starts, touch, screen keyboard, controller and touch together, Play Store and a 3D game (Asphalt Legends) work.
+- Our waydroid 1.6.3-1.1 was installed for a day and stopped Android from starting, see 2.5. Do not install it.
+- Our droidloom-runtime 0.1.0-73.1 is installed since 2026-12-24. Android was not started with it yet.
 - Not every step below was reported back one by one. Tested only in a virtual machine: removing Waydroid. Only read from source: most DroidLoom steps (release 70). No result on record: speed, sound, rotation, Play Store, long use with little memory.
 
 How to read this page:
@@ -141,10 +143,10 @@ You should see: nothing.
 
 Stop Android, tap the icon, wait for its home screen, and only then switch the controller on. A Bluetooth keyboard then also types into Android when another window is in front.
 
-If touch is dead after that: with 1.6.3 as Arch ships it, Android creates its input folder with the wrong owner when a controller is already connected at the start. Either switch the controller on only after Android's home screen is there, or use one of the two fixes:
+If touch is dead after that: with 1.6.3 as Arch ships it, Android creates its input folder with the wrong owner when a controller is already connected at the start. Either switch the controller on only after Android's home screen is there, or use the fix:
 
-- An init file in Waydroid's overlay folder that gives /dev/input the right owner. This one is proven on the tablet. Its text is not in this repository yet.
-- Our package waydroid 1.6.3-1.1, which makes that folder from outside before Android starts. Not tested with Android yet. The file above can stay, the two do not get in each other's way.
+- An init file in Waydroid's overlay folder that gives /dev/input the right owner. Proven on the tablet. The file is /var/lib/waydroid/overlay/system/etc/init/touch-with-controller.rc with two lines, `on post-fs` and `    mkdir /dev/input 0755 system system`.
+- Do not create the folder earlier than that, for example from outside. Our waydroid 1.6.3-1.1 did, and Android hung with a black window: see NOTES.md, 2026-12-25.
 
 See if the file is there. It changes nothing. On the tablet:
 

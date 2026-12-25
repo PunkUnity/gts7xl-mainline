@@ -27,6 +27,15 @@ Nothing of 7.4.0-gts7xl-3 has run on the tablet. It was built, and installed and
 - QEMU has none of the tablet's chips. So not tested: every driver the 14 patches change, on its hardware. The logic of 0171 to 0174 ran on a PC against made up chips.
 - Sleep stays masked until the tests in docs/testing.md have passed. The way back after installing is 7.4.0-gts7xl-2.
 
+## 2026-12-25: our Waydroid 1.6.3-1.1 stopped Android from starting
+
+- Seen: a black Waydroid window. Container and session RUNNING, no IP address, sys.boot_completed and init.svc.bootanim empty. After about 100 s the system server's watchdog killed it, waiting in SystemProperties.set (ctl.start of idmap2d).
+- Cause, from the stack of Android's init on the host: openat() of a FIFO, waiting in wait_for_partner. Our patch mounted a tmpfs on /dev/input before Android started. Init looks for key devices early (init/keychords.cpp): if /dev/input is there, it watches it with inotify and opens every new node with a blocking open(). Waydroid's hwcomposer puts its input FIFOs there, so init waited on wl_tablet_events for good.
+- Without the patch the folder does not exist at that moment, init gives up watching, and all is well. The init file in the overlay makes the folder in `on post-fs`, which is after init has looked. That is why it is fine.
+- The official 1.6.3-1 is back. Android starts; touch, screen keyboard, controller together with touch, Play Store and a 3D game work, all after the systemd 263 update.
+- Lesson: "the service starts" says nothing about Android. A Waydroid or DroidLoom package is tested when Android reports sys.boot_completed = 1. To find such a hang: /proc/<init>/stack and wchan on the host.
+- DroidLoom 0.1.0-73.1 was checked again for the same trap in a virtual machine and in its source: it always mounts an empty read-only /dev/input, and init reached its normal idle wait. Without a GPU the machine did not get to the home screen.
+
 ## 2026-12-25: what the desktop audit found, read from source
 
 Nothing in this entry ran on the tablet. Versions read: KWin, Plasma Mobile and plasma-keyboard 6.8.4 and KDE's branch Plasma/6.8 of 2026-12-23, our 7.4 kernel tree, the start script of Denial.
@@ -52,7 +61,7 @@ sudo sh -c "date; uname -r; uptime; free -m; cat /proc/swaps /proc/pressure/memo
 ## 2026-12-24: Android runs on build 2, our own packages are installed
 
 - Waydroid 1.6.3 with LineageOS 20 works on 7.4.0-gts7xl-2, with touch and a controller. So the Rust binder works with a real Android.
-- Touch and controller together needed a file of our own. With `persist.waydroid.uevent true` and a controller that is already connected, Android's ueventd makes /dev/input as root. Waydroid's hwcomposer then cannot put its input pipes there, and touch is dead for the session. An init file in Waydroid's overlay folder (/var/lib/waydroid/overlay) gives the folder the right owner. Keep that file until touch was seen working with 1.6.3-1.1, which does the same from the host.
+- Touch and controller together needed a file of our own. With `persist.waydroid.uevent true` and a controller that is already connected, Android's ueventd makes /dev/input as root. Waydroid's hwcomposer then cannot put its input pipes there, and touch is dead for the session. An init file in Waydroid's overlay folder (/var/lib/waydroid/overlay) gives the folder the right owner. Keep that file. (1.6.3-1.1 did the same from the host, and that broke the start: see 2026-12-25.)
 - DroidLoom release 71 ran. Its screen keyboard never opened on KWin. Since version 2 of the text-input protocol, enabling a text field is not enough: KWin waits for a show_input_panel request, and DroidLoom never sent one. Found in the source of both (KWin's inputmethod.cpp:437 and 1024, DroidLoom's droidloom-wayland/src/text_input.rs); our fix sends it.
 - Installed at 23:54: droidloom-runtime 0.1.0-73.1 (our 16 patches; image and gui stay the official 0.1.0-73) and waydroid 1.6.3-1.1 (our 6 patches). After it: no failed service, and waydroid-container starts, with "Session: STOPPED". No Android was started with either package, so touch, keyboard, memory and even the start of Android are untested with them.
 - What the patches do, from their source and tests on a PC. DroidLoom: the keyboard request, Android apps in the background end when memory is short, a stop no longer waits behind a hung Android, a backup needs the administrator password. Waydroid: the owner of /dev/input, checks of who may start, stop and mount what, clean-up after a failed start.

@@ -89,7 +89,7 @@ Steps for each: [docs/testing.md](docs/testing.md).
 - [ ] Tablet powered off at 2% battery (UPower action); Arch keeps the default
 - [ ] KDE Mobile feels laggy; low priority
 - [ ] Phosh: shell exits with Wayland protocol error 71 after start, at 60Hz and 120Hz; not offered by the installer
-- [ ] Waydroid 1.6.3-1.1: start Android, then touch with a controller connected before the start. When that works, take the init file out of the overlay and test once more
+- [ ] Waydroid with our patches (1.6.3-1.2, not built): only without the /dev/input tmpfs of 1.6.3-1.1, which hangs Android's init. It counts as tested when sys.boot_completed is 1 on the tablet. The init file in the overlay stays
 - [ ] DroidLoom 0.1.0-73.1: does Android start, does the screen keyboard open on KWin, do background apps end when memory is short. Then speed, sound, rotation. Steps: `docs/waydroid-droidloom.md`
 - [ ] Update to Plasma 6.8.5 when Arch Linux ARM has it. Then check task switcher, PIN keypad and screen keyboard without fixes by hand
 - [ ] Offer the two small Plasma Mobile patches (SwipeArea leak, left corner of the task switcher) to KDE. Plasma on the tablet stays unpatched
