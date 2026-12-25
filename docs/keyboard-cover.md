@@ -1,6 +1,6 @@
 # Book Cover Keyboard
 
-Samsung's Book Cover Keyboard (EF-DT970) connects through the pogo pins. It contains an STM32 microcontroller that talks to the tablet over I2C (bus 9, address 0x2a). The driver is `drivers/input/keyboard/samsung-stm32-pogo.c` (`linux-patches/0004`, `0030`, `0046`, `0048`, `0062`).
+Samsung's Book Cover Keyboard (EF-DT970) connects through the pogo pins. It contains an STM32 microcontroller that talks to the tablet over I2C (bus 9, address 0x2a). The driver is `drivers/input/keyboard/samsung-stm32-pogo.c` (`linux-patches/0004`, `0030`, `0046`, `0048`, `0062`, `0171`).
 
 **Never write to the keyboard's MCU** (firmware update or test commands). There is no recovery path if it breaks. Reading is fine.
 

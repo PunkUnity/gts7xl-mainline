@@ -5,7 +5,8 @@ Tests for the tablet, one section each. This page replaces `PANEL-TEST.md`, `TES
 Where things stand:
 
 - After a new kernel: the first four tests passed on v7.4 (7.4.0-gts7xl-1), the last ones are open.
-- Build 2 (7.4.0-gts7xl-2): nothing run on the tablet yet.
+- Build 3 (7.4.0-gts7xl-3): nothing run on the tablet yet. It has the sleep tests.
+- Build 2 (7.4.0-gts7xl-2): runs on the tablet since 2026-12-23. Its list is still open.
 - Clock across reboots: confirmed 2026-11-08. The optional patch is untested.
 - Sensors: confirmed 2026-11-08, magnetometer calibration 2026-12-05.
 - Thermal sensors and throttling: confirmed 2026-11-08.
@@ -42,7 +43,7 @@ Do these after every new kernel or device tree. Back up your data first: the wri
 
 Steps 1 to 4 passed on v7.4 (2026-12-23). Not run on v7.4 yet:
 
-5. Turn the screen off and on about 50 times with the power key. Watch for a black or half picture. This checks the shorter panel waits (HZ=1000) and the DSI PHY clock patch (0075).
+5. Turn the screen off and on about 50 times with the power key. Watch for a black or half picture. This checks the shorter panel waits (HZ=1000) and the DSI PHY clock (0075, from build 3 on 0167).
 6. Power off with `systemctl poweroff`. The tablet must stay off.
 7. Sleep and wake: close the cover, wait a minute, open it. Picture, touch, keyboard, Wi-Fi and sensors must come back. Save your work first: one tablet did not wake up on the kernel before (TODO.md). If the sleep targets were masked there, this turns sleep on again; the same line with `mask` turns it off:
 
@@ -51,7 +52,113 @@ Steps 1 to 4 passed on v7.4 (2026-12-23). Not run on v7.4 yet:
 8. Direct charging: a PPS charger, battery below 80 %.
 9. A picture and sound over HDMI, through a hub with its own charger.
 
-## Build 2 (nothing run on the tablet yet)
+## Build 3 (nothing run on the tablet yet)
+
+What 7.4.0-gts7xl-3 changes: 0161-0174, `PM_DEBUG`, and the script that runs before and after sleep. Sleep stays masked until the tests below have passed.
+
+### Display
+
+1. Screen off and on 50 times with the power key, and a few minutes with it off. 0167 replaces our own handling of the display clock. If the screen stays dark but ssh works, press the power key once and wait 5 seconds, then keep `sudo dmesg` and go back to the kernel before.
+
+2. After a day of use, count this and compare with the count on build 2:
+
+       journalctl -b | grep -c "Atomic commit failed" 
+
+   0162 is right if it is 0 now. If some lines are left, look at the connectors first: drm_atomic_helper_setup_commit() has the same check for them, a few lines above, and 0162 leaves it alone. Only if that is not it either, the race was not the cause.
+
+3. If the picture ever stands still again, do not restart the tablet. On the PC, in this project's folder:
+
+       bash tools/freeze-report.sh user@<TABLET-ADDRESS> now 
+
+   You should see `REPORT-DONE`. The report is `~/freeze-now.txt` on the PC.
+
+4. Plug a screen in over USB-C and pull it out again, once. With 0162 a frame for the tablet's own screen can wait for the other screen, where it was dropped before. Watch if the tablet's picture stands still for longer than on build 2 while the other one starts.
+
+5. What the tablet uses with the screen off and awake. 0167 may cost a little here, see [suspend-drain.md](suspend-drain.md). Unplug the charger, run this over ssh, turn the screen off and leave it alone for 30 minutes. Do the same on build 2, before the update or after going back to it.
+
+       bash -c 'f=/sys/class/power_supply/max170xx_battery/charge_counter; a=$(cat $f); sleep 1800; b=$(cat $f); d=$((a-b)); echo "average ${d#-} uAh in 30 min = $((${d#-}/500)) mA"' 
+
+6. Storage, once after the first start. 0169 changes what happens after a link error of the UFS. It should print nothing that you did not see on build 2:
+
+       sudo sh -c 'dmesg | grep -iE "link recovery|ufshcd.*(err|fail)"' 
+
+### Sleep, one step at a time
+
+`tools/sleep-test.sh` is copied to the tablet's home folder with the kernel. Save your work, unplug the charger, battery above 50 % (below 30 % the script refuses). Run one command, over ssh, and wait for its end before the next. Every test sets an alarm that wakes the tablet. ssh can stop for a while.
+
+Every test ends with `RESULT: good`, `RESULT: FAILED` (the line with `NOT GOOD` says why) or `RESULT: none` (it did not finish). Go on only after `good`. To read the last result again after a new connection:
+
+    bash sleep-test.sh result 
+
+1. The state. It changes nothing. The line `pm_test` must not say "not in this kernel".
+
+       bash sleep-test.sh 
+
+2. Stop all programs for 5 seconds, then also the drivers, then also their last stage:
+
+       sudo bash sleep-test.sh freezer 
+
+       sudo bash sleep-test.sh devices 
+
+       sudo bash sleep-test.sh platform 
+
+3. Real sleep: 20 seconds, ten times 20 seconds, 30 minutes.
+
+       sudo bash sleep-test.sh sleep 
+
+       sudo bash sleep-test.sh repeat 10 
+
+       sudo bash sleep-test.sh sleep 1800 
+
+4. Wake it by hand, three times: with the power key, by opening the Book Cover, by plugging in USB. Wait 30 seconds after the screen is dark.
+
+       sudo bash sleep-test.sh wake 
+
+5. The way through systemd and KDE:
+
+       sudo bash sleep-test.sh system 
+
+6. A night on battery (8 hours), then with the charger plugged in two hours and a night. `--charger` must be the last word. ssh ends in the meantime; read the result in the morning.
+
+       sudo bash sleep-test.sh sleep 28800 
+
+       sudo bash sleep-test.sh sleep 7200 --charger 
+
+       sudo bash sleep-test.sh sleep 28800 --charger 
+
+7. Only after all of that is good, turn sleep on for good. The same line with `mask` turns it off again.
+
+       sudo systemctl unmask sleep.target suspend.target 
+
+If ssh does not come back: wait for the alarm plus 4 minutes, then press the power key twice, 3 seconds apart, and only then hold Volume Down and Power. Sleep is masked again after the restart. If a test says that an earlier one did not finish:
+
+    sudo bash sleep-test.sh restore 
+
+### Double tap to wake
+
+Off by default. With it off, the touchscreen has no power in sleep, as before. It is the usual switch `power/wakeup` of the touchscreen (I2C address 0x49), and it holds until the next restart. Only after step 4 above is good:
+
+    sudo bash sleep-test.sh doubletap on 
+
+You should see `double tap to wake: enabled`. Then run the `wake` test and double tap the dark screen, and `sleep 600` without touching it: it must not wake early. To switch it off:
+
+    sudo bash sleep-test.sh doubletap off 
+
+It does nothing with the Book Cover closed, because the touchscreen is off then, and nothing on a dark screen of a tablet that is awake; that one is KDE's own setting. Look once if the on-screen keyboard still opens in KDE: the driver now has a second input device with one key, `STM FTS Double Tap`. If that device is missing, `dmesg` has the line "no double tap to wake"; touch works without it. If the touchscreen does not answer at all, opening it takes about twice as long as before, because 0172 tries a second time.
+
+To keep it on, after all tests, a udev rule in `/etc/udev/rules.d/91-gts7xl-doubletap.rules` (written from the documentation of udev, not tried):
+
+    ACTION=="bind", SUBSYSTEM=="i2c", DRIVER=="fts5cu56a", ATTR{power/wakeup}="enabled"
+
+### Back
+
+This puts 7.4.0-gts7xl-2 back into the boot partition. Restart afterwards.
+
+    sudo bash install-kernel.sh back 
+
+The new sleep script stays. It should also work with build 2: it did on the pretend tablet, on the real one it is not tested. The one before is `/boot/gts7xl/gts7xl-sleep.before`.
+
+## Build 2 (runs, the list is open)
 
 What 7.4.0-gts7xl-2 changes, on top of the list above. Before you install it, note two things on the old kernel, or there is nothing to compare with: the frame rate of one game scene after 15 minutes, and this count after a day of use:
 

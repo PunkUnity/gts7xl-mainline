@@ -10,23 +10,25 @@ Last updated 2026-12-25. Open work only, most important first. What works is in 
 
 Steps for each: [docs/testing.md](docs/testing.md).
 
-- [ ] The picture froze on 2026-12-24 with the system alive. Next time run the capture command in `NOTES.md` over ssh before a restart
+- [ ] The picture froze on 2026-12-24 with the system alive. Next time run `tools/freeze-report.sh user@tablet now` on the PC before a restart
+- [ ] 7.4.0-gts7xl-3 is built and never ran on the tablet: the list "Build 3" there, display first, then sleep
 - [ ] 7.4.0-gts7xl-2 runs. Still open is the list "Build 2" there: screens over USB-C, speakers, GPU memory vote, video decoder, cameras, keyboards at the password screen
 
-- [ ] Screen off and on 50 times (HZ=1000, 0075)
+- [ ] Screen off and on 50 times (HZ=1000, 0167)
 - [ ] `systemctl poweroff` stays off (0107; the restart is confirmed)
 - [ ] Suspend, direct charging and the HDMI picture: last seen working on 7.4-rc5 or before
-- [ ] Sleep overnight: on one SM-T970 the tablet did not wake after a night on the charger (2026-12-22, on 7.4-rc5 without 0106 and with a crashing SLPI), and all sleep targets were masked there. Unmask and test again
+- [ ] Sleep overnight: on one SM-T970 the tablet did not wake after a night on the charger (2026-12-22, on 7.4-rc5 without 0106 and with a crashing SLPI), and all sleep targets were masked there. Test with `tools/sleep-test.sh` (build 3) before unmasking
 - [ ] Once: what survives a restart, a panic and a key reset in ramoops
 - [ ] If long writes ever hang again: UFS VCC is next (2.960 V, stock 2.504 V). 0106 is the likely fix of the hang, not the proven one
 
 ## 2. Kernel upkeep
 
-- [ ] 0075 enables a clock inside the DSI PHY's runtime callbacks, which upstream calls unsafe: swap it for 5d803e181196, then the screen test above
-- [ ] Build 3: 0161 (upstream a2c546e13376, VM_BIND jobs at close) and 0162 (ours, -EBUSY for a plane without a CRTC). Written, not in `linux-patches/` yet, never run
-- [ ] 0162: count KWin's "Atomic commit failed: EBUSY" over a day before and after. If the count stays, the race is not the cause. If it goes, offer the patch upstream
+- [ ] 0075 and 0166 cancel each other: drop both at the next move to a new release, 0167 stays
+- [ ] 0166 and 0167: what the tablet uses with the screen off and awake, 30 minutes on build 2 and on build 3 (docs/testing.md, "Build 3")
+- [ ] 0162: count KWin's "Atomic commit failed: EBUSY" over a day before and after. If lines are left, look at the same check for connectors before giving the race up. If it goes, offer the patch upstream
+- [ ] 0161: take "drm/msm: Destroy the VM_BIND entity when its queue is closed" when it is in mainline
 - [ ] MGLRU: turn it on again when 7.4.y has the fix for its cgroup livelock (9104a488e4d1)
-- [ ] 0110-0128, 0135-0139 and 0157 leave with the 7.4.y or 7.5 that has them; drop 0102 and 0104 at 7.5
+- [ ] 0110-0128, 0135-0139, 0157, 0161, 0163-0165 and 0167-0169 leave with the 7.4.y or 7.5 that has them; drop 0102 and 0104 at 7.5
 - [ ] Look at 7.4.1 or 7.5-rc1: the UFS, SCSI, ext4, clk, remoteproc and power supply pulls were not in yet
 - [ ] taint 512 at every start: which display clock is turned off twice when the DSI PHY registers its PLL (clk.c:1259 and 1118)
 - [ ] GPU fence deadline boost (Perpetua 9e4938f392c4, 4ab495dc135d): only in a build of its own, after 0133 is measured
@@ -35,6 +37,9 @@ Steps for each: [docs/testing.md](docs/testing.md).
 - [ ] Retest GPU zap without the dynamic buffer hack, now that the memory map is right
 
 ## 3. Sleep
+
+- [ ] Double tap to wake (0173): test it, then decide if it goes on by default. How much it uses in sleep is not measured
+- [ ] 0171, 0172, 0174: test the cover, touch after a wake, and a sleep that starts during direct charging
 
 `cxsd` is still 0. 164 mA on 2026-12-06 with all three DSPs asleep, stock 15-30 mA. Findings: [docs/suspend-drain.md](docs/suspend-drain.md).
 

@@ -8,6 +8,7 @@
 - The DSPs sleep now: the ADSP since 0102 and 0103, the SLPI since `gts7xl-sleep` stops the sensor streams and their file service.
 - Left to test: the parts stock starts and we don't (IPA, SPSS, NPU, CVP, Venus), now with all three DSPs asleep. And the "Attach a driver to GMU" series for the GPU.
 - Not measured on v7.4 yet.
+- Build 3 replaces 0075 with the upstream fix for the same clock (0167). In system sleep it should leave the same votes; if `bi_tcxo` stays on there again, look at it first. With the screen off and the tablet awake it leaves more: the PHY keeps its clock prepared from the start of the driver on, which holds the vote for `bi_tcxo` and keeps the display clock controller and the MMCX power domain on. That is how mainline does it and how it was before 0075. Read from the code, not measured. The comparison is in [testing.md](testing.md), "Build 3".
 
 The newest results are in NOTES.md, 2026-12-06. The tools are in [tools/sleep-debug](../tools/sleep-debug/README.md). The rest of this page is the older record, oldest first.
 

@@ -152,6 +152,8 @@ Press Power + Vol Up + Vol Down together, release all: reboots to recovery.
   - 0135-0137, 0140-0144: DisplayPort link and PHY
   - 0145-0156, 0158-0160: USB-C driver and hot plug
   - 0138, 0139, 0157: controllers, USB input devices, Bluetooth
+  - 0161-0162: display, for frames that KWin dropped and for programs that close. These and the ones below are in 7.4.0-gts7xl-3, which has not run on the tablet yet
+  - 0163-0174: system sleep, among them double tap to wake (0173, off by default)
 - `config/linux.version`: that release, our build number, and the Rust tools the kernel is built with
 - `config/gts7xl_defconfig`: full kernel configuration
 - `config/gaming.config`: settings for games, controllers and other things people plug in, on top of it, not tied to this tablet
