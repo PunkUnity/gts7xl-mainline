@@ -5,6 +5,45 @@ Open work is in TODO.md, longer pages are listed in docs/README.md.
 
 Patch numbers: entries before 2026-12-06 use the numbers of their day. The move to v7.4-rc5 (2d50e2e) renumbered `linux-patches/`: 0068-0075 are now one lower, 0077-0083 two lower, 0085-0102 three lower. 0076 (UFS lane clocks) and 0084 (drm fence) were dropped. An entry that needs it has a line with today's numbers.
 
+## 2026-12-25: what the desktop audit found, read from source
+
+Nothing in this entry ran on the tablet. Versions read: KWin, Plasma Mobile and plasma-keyboard 6.8.4 and KDE's branch Plasma/6.8 of 2026-12-23, our 7.4 kernel tree, the start script of Denial.
+
+- "Atomic commit failed: EBUSY" of KWin (entry of 2026-11-04): there is a race in the kernel that can cause it. KWin puts its unused planes into every commit. The kernel tracks a plane without a CRTC with a fake commit, whose flip_done is only completed in drm_atomic_helper_commit_hw_done() (drm_atomic_helper.c:2764). msm sends the page flip event before that, in complete_commit(), and calls disable_commit() in between (msm_atomic.c:316-320). A next commit in that gap gets -EBUSY (drm_atomic_helper.c:2606-2612), and KWin drops the frame. Proven: the gap is in the code. Likely: it is our message. Only the tablet can show if the message goes away.
+- Two patches wait for a build 3 and are not in linux-patches/ yet: 0161 (upstream a2c546e13376, closing a GPU VM waits for its VM_BIND jobs) and 0162 (ours, no -EBUSY for a plane without a CRTC).
+- Fixes in KDE's branch for 6.8.5, not in 6.8.4. KWin: transactions that get stuck with nested subsurfaces (bug 529709), colour test with all outputs (written for msm), full-screen primary plane at a modeset (528906), a deleted surface that is still used (529643), two quick resizes around the screen keyboard (459136). Plasma Mobile: the lock screen's notifications took touches meant for the PIN keypad, and the task switcher below.
+- Only in KDE's master, not in the 6.8 branch: the screen keyboard that does not show at the first tap (a01586336e88), the keyboard at the wrong place after a rotation (4461ce9a3732), a second finger that turns a PIN digit into a swipe (f156027dd561).
+- Decision: Plasma stays as KDE ships it. KDE's fixes come with its releases. A patch of our own only together with an offer to KDE. Two small ones for Plasma Mobile are prepared and not sent: a leak of every touch event over a SwipeArea, and the TypeErrors of the task switcher's left corner button.
+- Denial starts its desktop shell unless `DENIAL_SHELL_PROFILE=mobile` is set, in /etc/denial/session.conf. The touch shell opens the screen keyboard by itself. Without a mode line for DSI-1 in its outputs.conf it takes 120 Hz; for first tests: `mode=DSI-1,2800,1752,60000`.
+
+## 2026-12-24: the display froze, the system lived on
+
+- The picture stood still while the rest of the system went on. Cause unknown. No capture of it is on record, so neither the kernel, KWin nor an app is shown to be at fault. No patch of ours is known to fix it.
+- If it comes back, do not restart. Run this over ssh first and touch the screen when it says so. It only reads. It prints the last log lines, so look through the output before you publish it.
+
+```
+sudo sh -c "date; uname -r; uptime; free -m; cat /proc/swaps /proc/pressure/memory /proc/pressure/io /proc/pressure/cpu; for p in \$(pgrep -x kwin_wayland) \$(pgrep -x plasma-keyboard) \$(pgrep -x plasmashell) \$(pgrep droidloom); do echo \"== \$p \$(cat /proc/\$p/comm)\"; grep -E \"State|VmRSS|VmSwap|Threads\" /proc/\$p/status; for t in /proc/\$p/task/*; do echo \"-- \$(cat \$t/comm) \$(cat \$t/wchan)\"; grep State \$t/status; cat \$t/stack; done; done; journalctl -b --no-pager -o short-precise -n 200; dmesg | tail -n 80; echo TOUCH THE SCREEN NOW; for i in 1 2; do echo \"== round \$i\"; date; grep -iE \"fts|touch|msm|dpu|gpu|dsi\" /proc/interrupts; cat /proc/pressure/memory; for f in /sys/kernel/debug/dri/[0-9]/debug/core_irq /sys/kernel/debug/dri/[0-9]/encoder*/status; do echo \"-- \$f\"; cat \$f; done; sleep 5; done; for i in 1 2; do for f in /sys/kernel/debug/dri/[0-9]/state; do echo \"== \$f \$i\"; cat \$f; done; sleep 3; done; echo END" 
+```
+
+- What it is for: which thread of KWin or the shell waits for what, whether memory or storage is short, whether touch, display and GPU interrupts still count, and whether the display state changes between two looks.
+
+## 2026-12-24: Android runs on build 2, our own packages are installed
+
+- Waydroid 1.6.3 with LineageOS 20 works on 7.4.0-gts7xl-2, with touch and a controller. So the Rust binder works with a real Android.
+- Touch and controller together needed a file of our own. With `persist.waydroid.uevent true` and a controller that is already connected, Android's ueventd makes /dev/input as root. Waydroid's hwcomposer then cannot put its input pipes there, and touch is dead for the session. An init file in Waydroid's overlay folder (/var/lib/waydroid/overlay) gives the folder the right owner. Keep that file until touch was seen working with 1.6.3-1.1, which does the same from the host.
+- DroidLoom release 71 ran. Its screen keyboard never opened on KWin. Since version 2 of the text-input protocol, enabling a text field is not enough: KWin waits for a show_input_panel request, and DroidLoom never sent one. Found in the source of both (KWin's inputmethod.cpp:437 and 1024, DroidLoom's droidloom-wayland/src/text_input.rs); our fix sends it.
+- Installed at 23:54: droidloom-runtime 0.1.0-73.1 (our 16 patches; image and gui stay the official 0.1.0-73) and waydroid 1.6.3-1.1 (our 6 patches). After it: no failed service, and waydroid-container starts, with "Session: STOPPED". No Android was started with either package, so touch, keyboard, memory and even the start of Android are untested with them.
+- What the patches do, from their source and tests on a PC. DroidLoom: the keyboard request, Android apps in the background end when memory is short, a stop no longer waits behind a hung Android, a backup needs the administrator password. Waydroid: the owner of /dev/input, checks of who may start, stop and mount what, clean-up after a failed start.
+- Waydroid's open issue 2438, read by title only: Android's shutdown can shut down a host file system. From the source it should matter only with f2fs. Do not use Waydroid with home on f2fs.
+
+## 2026-12-24: small things on the running tablet
+
+- 7.4.0-gts7xl-2 is the running kernel. The tests of "Build 2" in docs/testing.md are still open, among them screens over USB-C.
+- Plasma Mobile's task switcher did not load with Qt 6.12. It is KDE's bug 529958, fixed for 6.8.5 (8e8ad172b10c). Fixed by hand here with the same one word: in TaskList.qml of kwin/mobiletaskswitcher, `setTaskOffsetValue(value: int, ...` became `setTaskOffsetValue(value, ...`. An update of plasma-mobile overwrites it: before 6.8.5 it has to be done again, from 6.8.5 on it is not needed.
+- Update to systemd 263: systemd-userdbd failed while the update ran. After a restart it was fine, and no service failed.
+- A 1 TB microSD card passed f3probe (real size, no fake), has ext4, and is mounted at /mnt/games with `nofail`, so the tablet starts without it too.
+- Memory at the login screen: 1.67 GB used of 5.4 GiB.
+
 ## 2026-12-23: build 2 put together: binder, 10 fixes, screens over USB-C, controllers
 
 Nothing of 7.4.0-gts7xl-2 has run on the tablet. It was built, and installed and started on a pretend tablet in QEMU. It is build 1 plus 40 patches (158 in all, numbers up to 0160) and 55 settings.
@@ -34,7 +73,7 @@ Nothing of 7.4.0-gts7xl-2 has run on the tablet. It was built, and installed and
 
 Read against this repository at 793486c. Nothing new was run on the tablet. The corrections are now where they belong: patch numbers in the entries below, README.md and docs/, old lines in docs/display.md, docs/sensors.md, docs/suspend-drain.md and TODO.md. The test for ramoops is in docs/testing.md. Left over:
 
-- The working instructions in the repository root still describe v7.3, its module folder and the old build path. Right: v7.4, `config/linux.version` and tools/build-kernel.sh.
+- The working instructions in the repository root still describe v7.3, its module folder and the old build path. Right: v7.4, `config/linux.version` and tools/build-kernel.sh. Corrected on 2026-12-25.
 
 ## 2026-12-23: gaps found while rereading
 
