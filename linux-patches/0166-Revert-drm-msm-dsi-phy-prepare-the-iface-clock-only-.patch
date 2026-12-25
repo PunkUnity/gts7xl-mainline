@@ -1,0 +1,89 @@
+From c98b3cc59c70a26c78e770709fa358a575ec39f8 Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 16:43:06 +0000
+Subject: [PATCH] Revert "drm/msm/dsi/phy: prepare the iface clock only while
+ runtime active"
+
+Preparing the clock in the runtime PM callbacks can deadlock. The PHY is a
+clock provider: the clock framework resumes it while it holds its prepare
+lock. If another task is resuming the PHY at that moment, that task waits
+for the prepare lock and the framework waits for the resume. The display
+then hangs, for example when it is switched on after system sleep.
+
+The next patch is the upstream solution to the same problem, the vote on
+the crystal that stayed in the sleep set. It prepares and unprepares the
+clock in the late suspend and early resume callbacks.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+---
+ drivers/gpu/drm/msm/dsi/phy/dsi_phy.c | 33 +++++++--------------------
+ drivers/gpu/drm/msm/dsi/phy/dsi_phy.h |  1 -
+ 2 files changed, 8 insertions(+), 26 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/dsi/phy/dsi_phy.c b/drivers/gpu/drm/msm/dsi/phy/dsi_phy.c
+index fbbe1c9095..a14e71d8c8 100644
+--- a/drivers/gpu/drm/msm/dsi/phy/dsi_phy.c
++++ b/drivers/gpu/drm/msm/dsi/phy/dsi_phy.c
+@@ -686,15 +686,13 @@ static int dsi_phy_driver_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		return ret;
+ 
+-	/*
+-	 * Prepared only while runtime active: pm_clk kept it prepared for good,
+-	 * and on SM8250 that holds a CXO vote in RPMh's sleep set (the AHB
+-	 * clock's root is the RPMh XO clock, which votes on prepare), so the SoC
+-	 * never reached AOSS sleep with the display off.
+-	 */
+-	phy->ahb_clk = devm_clk_get(dev, "iface");
+-	if (IS_ERR(phy->ahb_clk))
+-		return dev_err_probe(dev, PTR_ERR(phy->ahb_clk), "Unable to get iface clk\n");
++	ret = devm_pm_clk_create(dev);
++	if (ret)
++		return ret;
++
++	ret = pm_clk_add(dev, "iface");
++	if (ret < 0)
++		return dev_err_probe(dev, ret, "Unable to get iface clk\n");
+ 
+ 	if (phy->cfg->ops.pll_init) {
+ 		ret = phy->cfg->ops.pll_init(phy);
+@@ -712,23 +710,8 @@ static int dsi_phy_driver_probe(struct platform_device *pdev)
+ 	return 0;
+ }
+ 
+-static int dsi_phy_runtime_suspend(struct device *dev)
+-{
+-	struct msm_dsi_phy *phy = dev_get_drvdata(dev);
+-
+-	clk_disable_unprepare(phy->ahb_clk);
+-	return 0;
+-}
+-
+-static int dsi_phy_runtime_resume(struct device *dev)
+-{
+-	struct msm_dsi_phy *phy = dev_get_drvdata(dev);
+-
+-	return clk_prepare_enable(phy->ahb_clk);
+-}
+-
+ static const struct dev_pm_ops dsi_phy_pm_ops = {
+-	SET_RUNTIME_PM_OPS(dsi_phy_runtime_suspend, dsi_phy_runtime_resume, NULL)
++	SET_RUNTIME_PM_OPS(pm_clk_suspend, pm_clk_resume, NULL)
+ };
+ 
+ static struct platform_driver dsi_phy_platform_driver = {
+diff --git a/drivers/gpu/drm/msm/dsi/phy/dsi_phy.h b/drivers/gpu/drm/msm/dsi/phy/dsi_phy.h
+index 2e5657d72a..f5d3e806f8 100644
+--- a/drivers/gpu/drm/msm/dsi/phy/dsi_phy.h
++++ b/drivers/gpu/drm/msm/dsi/phy/dsi_phy.h
+@@ -121,7 +121,6 @@ struct msm_dsi_phy {
+ 	bool pll_on;
+ 
+ 	struct clk_hw_onecell_data *provided_clocks;
+-	struct clk *ahb_clk;
+ 
+ 	bool state_saved;
+ };
+-- 
+2.43.0
+
