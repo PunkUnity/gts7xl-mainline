@@ -209,13 +209,15 @@ python3 -I "$REPO/tools/module-repo.py" kernel "$M" "$P" "$W/boot.img" "$REPO/ro
 
 say "6/6 Look at the result"
 python3 -I "$REPO/tools/check-boot-img.py" "$W/boot.img" "$K" "$O/arch/arm64/boot/dts/$DTB" "$O/usr/initramfs_data.cpio" || stop "the boot image is not right"
-(cd "$P" && rm -f gts7xl.db && cp "$REPO/tools/install-kernel.sh" . && sha256sum -- *.pkg.tar.gz install-kernel.sh > SHA256SUMS)
+# The sleep hook belongs to the sleep patches: install-kernel.sh puts it in place
+(cd "$P" && rm -f gts7xl.db && cp "$REPO"/tools/{install-kernel,sleep-test}.sh "$REPO/rootfs/overlay/usr/lib/systemd/system-sleep/gts7xl-sleep" . &&
+	sha256sum -- *.pkg.tar.gz install-kernel.sh sleep-test.sh gts7xl-sleep > SHA256SUMS)
 ok "$(cd "$P" && ls linux-gts7xl-*.pkg.tar.gz), $(du -h "$P"/linux-gts7xl-*.pkg.tar.gz | cut -f1)"
 [ -n "$T" ] || { printf '\nBUILD-PASSED\nThe packages are in %s\n' "$P"; exit 0; }
 
 say "Copy it to the tablet"
 if [ -t 0 ]; then read -rp "The kernel is ready. Wake the tablet up and unlock it, then press Enter here. " _ || true; fi
-tar -C "$P" -cf - . | tab "$T" '! systemctl -q is-active install-kernel && rm -rf gts7xl-kernel && mkdir gts7xl-kernel && tar -C gts7xl-kernel -xf - && sync' ||
+tar -C "$P" -cf - . | tab "$T" '! systemctl -q is-active install-kernel && rm -rf gts7xl-kernel && mkdir gts7xl-kernel && tar -C gts7xl-kernel -xf - && cp gts7xl-kernel/install-kernel.sh gts7xl-kernel/sleep-test.sh . && sync' ||
 	stop "the copy failed. Wake the tablet up and run the same command again, it is quick now"
 ok "it is in the folder gts7xl-kernel on the tablet"
 

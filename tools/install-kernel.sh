@@ -76,6 +76,20 @@ lock_kernel() { # pacman -Syu must not swap the kernel, whatever repositories ar
 	fi
 }
 
+sleep_hook() { # what runs before and after system sleep. Not part of a package, so it comes along here
+	local new=$D/gts7xl-sleep h=/usr/lib/systemd/system-sleep/gts7xl-sleep t=/usr/lib/systemd/gts7xl-sleep.new
+	[ -s "$new" ] || return 0
+	cmp -s "$new" "$h" && [ -x "$h" ] && return 0
+	# Never half a script there, and never one that systemd cannot start: in place in one step
+	if mkdir -p "$SAVE" "${h%/*}" && { [ ! -e "$h" ] || cmp -s "$new" "$h" || cp "$h" "$SAVE/gts7xl-sleep.before"; } &&
+		install -m755 "$new" "$t" && sync "$t" && mv -f "$t" "$h" && sync -f "$h"; then
+		ok "new sleep script, the old one is $SAVE/gts7xl-sleep.before"
+	else
+		rm -f "$t"
+		echo "NOTE: the new sleep script could not be put in place. The kernel does not need it, but do not test sleep"
+	fi
+}
+
 install_it() {
 	device; ok "Galaxy Tab S7+ Wi-Fi"
 	(cd "$D" && sha256sum --quiet -c SHA256SUMS) || stop "the copy is damaged, run the command on the PC again"
@@ -90,7 +104,7 @@ install_it() {
 
 	if [ "$(pacman -Q linux-gts7xl 2> /dev/null)" = "linux-gts7xl $ver" ] &&
 		same "$pkg" && holds "$img"; then
-		lock_kernel
+		lock_kernel; sleep_hook
 		if [ "$old" = "$new" ]; then echo "This kernel is installed and running."
 		else echo "This kernel is already installed. Restart the tablet to use it."; fi
 		printf '\nINSTALL-PASSED\n'; return
@@ -106,6 +120,8 @@ install_it() {
 	[ "$free" -ge "$need" ] || stop "only $free MB are free, it needs $need MB"
 	ok "$free MB free"
 	lock_kernel
+	# Before the kernel: a lost connection ends this script, but not the service that writes the kernel
+	sleep_hook
 	before=$(modules "$old")
 
 	set -- "$pkg" # packages with extra modules, if they are installed: they belong to one kernel
@@ -141,13 +157,13 @@ install_it() {
 	done
 	ok "$(modules "$new") modules for the new kernel"
 	sync
-	# Fixed by 0107, but the restart is still done by the old kernel
-	printf '\nINSTALL-PASSED\nNow restart the tablet. This once the screen may stay frozen for half a minute. Wait for it.\n'
+	printf '\nINSTALL-PASSED\nNow restart the tablet when it suits you. Until then it runs on with kernel %s.\n' "$old"
 }
 
 after() {
 	[ "$EUID" = 0 ] || stop "run this with sudo"
-	local r c
+	local r c h=/usr/lib/systemd/system-sleep/gts7xl-sleep n=$D/gts7xl-kernel/gts7xl-sleep
+	[ -e "$n" ] || n=$D/gts7xl-sleep
 	c() { zcat /proc/config.gz | sed -n "s/^CONFIG_$1=//p"; }
 	echo "running kernel: $(uname -r), HZ $(c HZ)"
 	echo "kernel errors since start: oops $(read1 /sys/kernel/oops_count), taint $(read1 /proc/sys/kernel/tainted)"
@@ -160,6 +176,9 @@ after() {
 	echo "Bluetooth: $(systemctl is-active bluetooth), controllers can connect: $(modprobe -n uhid 2> /dev/null && [ -c /dev/uhid ] && echo yes || echo NO)"
 	echo "failed services: $(systemctl --failed --no-legend --plain 2> /dev/null | awk '{print $1}' | tr '\n' ' ')"
 	echo "way back: $(cat "$SAVE/boot-prev.kernel" 2> /dev/null || echo none)"
+	if [ ! -e "$n" ]; then echo "sleep script: nothing to compare it with"
+	elif cmp -s "$n" "$h" && [ -x "$h" ]; then echo "sleep script: the one that came with the kernel"
+	else echo "sleep script: NOT the one that came with the kernel. Run: sudo bash $(dirname "$n")/install-kernel.sh install "; fi
 	printf '\nDONE\n'
 }
 
