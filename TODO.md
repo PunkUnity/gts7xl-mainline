@@ -1,6 +1,6 @@
 # Tab S7+ port TODO
 
-Last updated 2026-12-23. Open work only, most important first. What works is in the status tables of `README.md`, what was found and when in `NOTES.md`. Stuck items that need outside help: [HELP.md](HELP.md).
+Last updated 2026-12-25. Open work only, most important first. What works is in the status tables of `README.md`, what was found and when in `NOTES.md`. Stuck items that need outside help: [HELP.md](HELP.md).
 
 > [!NOTE]
 > **Nothing here blocks daily use.** The tablet already boots, displays, charges, does Wi-Fi/BT/audio/pen/cameras and sleeps.
@@ -10,7 +10,8 @@ Last updated 2026-12-23. Open work only, most important first. What works is in 
 
 Steps for each: [docs/testing.md](docs/testing.md).
 
-- [ ] 7.4.0-gts7xl-2: install it, then the list "Build 2" there: screens over USB-C, speakers, GPU memory vote, video decoder, cameras, keyboards at the password screen
+- [ ] The picture froze on 2026-12-24 with the system alive. Next time run the capture command in `NOTES.md` over ssh before a restart
+- [ ] 7.4.0-gts7xl-2 runs. Still open is the list "Build 2" there: screens over USB-C, speakers, GPU memory vote, video decoder, cameras, keyboards at the password screen
 
 - [ ] Screen off and on 50 times (HZ=1000, 0075)
 - [ ] `systemctl poweroff` stays off (0107; the restart is confirmed)
@@ -22,6 +23,8 @@ Steps for each: [docs/testing.md](docs/testing.md).
 ## 2. Kernel upkeep
 
 - [ ] 0075 enables a clock inside the DSI PHY's runtime callbacks, which upstream calls unsafe: swap it for 5d803e181196, then the screen test above
+- [ ] Build 3: 0161 (upstream a2c546e13376, VM_BIND jobs at close) and 0162 (ours, -EBUSY for a plane without a CRTC). Written, not in `linux-patches/` yet, never run
+- [ ] 0162: count KWin's "Atomic commit failed: EBUSY" over a day before and after. If the count stays, the race is not the cause. If it goes, offer the patch upstream
 - [ ] MGLRU: turn it on again when 7.4.y has the fix for its cgroup livelock (9104a488e4d1)
 - [ ] 0110-0128, 0135-0139 and 0157 leave with the 7.4.y or 7.5 that has them; drop 0102 and 0104 at 7.5
 - [ ] Look at 7.4.1 or 7.5-rc1: the UFS, SCSI, ext4, clk, remoteproc and power supply pulls were not in yet
@@ -81,7 +84,11 @@ Steps for each: [docs/testing.md](docs/testing.md).
 - [ ] Tablet powered off at 2% battery (UPower action); Arch keeps the default
 - [ ] KDE Mobile feels laggy; low priority
 - [ ] Phosh: shell exits with Wayland protocol error 71 after start, at 60Hz and 120Hz; not offered by the installer
-- [ ] Waydroid and DroidLoom: run both on the tablet with 7.4.0-gts7xl-2 or newer. That kernel has binder again. Steps: `docs/waydroid-droidloom.md`
+- [ ] Waydroid 1.6.3-1.1: start Android, then touch with a controller connected before the start. When that works, take the init file out of the overlay and test once more
+- [ ] DroidLoom 0.1.0-73.1: does Android start, does the screen keyboard open on KWin, do background apps end when memory is short. Then speed, sound, rotation. Steps: `docs/waydroid-droidloom.md`
+- [ ] Update to Plasma 6.8.5 when Arch Linux ARM has it. Then check task switcher, PIN keypad and screen keyboard without fixes by hand
+- [ ] Offer the two small Plasma Mobile patches (SwipeArea leak, left corner of the task switcher) to KDE. Plasma on the tablet stays unpatched
+- [ ] Denial: set `DENIAL_SHELL_PROFILE=mobile` in /etc/denial/session.conf and check that the screen keyboard opens
 
 ## 7. Cameras
 
@@ -123,7 +130,7 @@ Steps for each: [docs/testing.md](docs/testing.md).
 - [ ] `su -c` fails on the tablet
 - [ ] `reboot-recovery` failed once; emergency combo is the reliable path
 - [ ] Check UFS `ufshcd_query_attr` errors and `DSI PLL lock failed` warning seen at boot during mic work
-- [ ] kwin "Atomic commit failed: EBUSY", 2-22 per boot, only during use (2026-11-04)
+- [ ] kwin "Atomic commit failed: EBUSY", 2-22 per boot, only during use (2026-11-04). Likely the race of 0162, see part 2
 - [ ] Green panel once with the HDMI hub attached at boot; not looked at since the clean handoff (0078)
 - [ ] Remove `.noswitch`
 - [ ] Remove or keep `gts7xl-early-log`, which writes the kernel log to `/var/lib/gts7xl/early`
