@@ -1,0 +1,60 @@
+From b693d9e4951f368b57691e508cc251b71e02be6e Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 07:46:44 +0000
+Subject: [PATCH] drm/atomic-helper: do not return -EBUSY for a plane without a
+ CRTC
+
+A plane that is part of a commit but has no CRTC, neither before nor
+after it, is tracked by the fake commit of the atomic state. There is no
+event for a fake commit. Its flip_done is only completed at the end of
+drm_atomic_helper_commit_hw_done().
+
+Drivers may send the page-flip event earlier than that.
+msm_atomic_commit_tail() sends it from complete_commit(), and then still
+calls disable_commit(), which can runtime suspend the display controller,
+before it gets to drm_atomic_helper_commit_hw_done(). If userspace
+submits its next nonblocking commit in between, and that commit contains
+the same unused plane again, drm_atomic_helper_setup_commit() finds
+flip_done of the fake commit not completed and returns -EBUSY, although
+userspace did wait for the event of its previous commit. KWin puts all
+unused planes into every commit, and drops the frame.
+
+The -EBUSY is there to keep userspace from getting ahead of a flip. A
+plane without a CRTC has no flip, so skip the check for fake commits.
+The order of the commits is still kept: drm_atomic_helper_swap_state()
+waits for hw_done of the old commit of every plane when it is called
+with stall set, as drm_atomic_helper_commit() does, and
+drm_atomic_helper_wait_for_dependencies() waits for it as well.
+
+A nonblocking commit which contains such a plane, but not the CRTC of
+the previous commit, can now wait for that commit in the ioctl, where it
+got -EBUSY before.
+
+Found by reading the code, compile-tested only.
+
+Fixes: 21a01abbe32a ("drm/atomic: Fix freeing connector/plane state too early by tracking commits, v3.")
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+---
+ drivers/gpu/drm/drm_atomic_helper.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/drm_atomic_helper.c b/drivers/gpu/drm/drm_atomic_helper.c
+index ccfe3840d..cafc4de0d 100644
+--- a/drivers/gpu/drm/drm_atomic_helper.c
++++ b/drivers/gpu/drm/drm_atomic_helper.c
+@@ -2601,9 +2601,11 @@ int drm_atomic_helper_setup_commit(struct drm_atomic_commit *state,
+ 	for_each_oldnew_plane_in_state(state, plane, old_plane_state, new_plane_state, i) {
+ 		/*
+ 		 * Userspace is not allowed to get ahead of the previous
+-		 * commit with nonblocking ones.
++		 * commit with nonblocking ones. A plane without a CRTC has a
++		 * fake commit: there is no flip and no event to wait for.
+ 		 */
+ 		if (nonblock && old_plane_state->commit &&
++		    old_plane_state->commit->crtc &&
+ 		    !try_wait_for_completion(&old_plane_state->commit->flip_done)) {
+ 			drm_dbg_atomic(plane->dev,
+ 				       "[PLANE:%d:%s] busy with a previous commit\n",
+-- 
+2.43.0
+
