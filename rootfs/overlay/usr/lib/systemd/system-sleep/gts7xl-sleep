@@ -6,22 +6,57 @@
 #  - Sensors: the DSP streams wake the CPU many times a second.
 #    The file service goes too: the SLPI calls it during suspend, and with
 #    the server frozen sensor_process crashes and restarts on wake.
+#  - Charging: gts7xl-charge-control lowers the current of a warm battery, but
+#    stands still in sleep. It stops, and the current goes to its safe value.
+#    After wake it starts again and sets the current for the temperature then.
 SENSORS="gts7xl-sensord-accel gts7xl-sensord-light gts7xl-sensord-motion@gyro gts7xl-sensord-motion@mag gts7xl-sensord-motion@compass gts7xl-sensord-fs"
 STATE=/run/gts7xl-sleep
+PORT=/sys/bus/pci/devices/0000:00:00.0
+RESCAN=gts7xl-sleep-rescan.service
+CHARGE=gts7xl-charge-control.service
+CC=/sys/class/power_supply/max77705-charger/constant_charge_current
+SAFE=900000
 case "$1/$2" in
 pre/*)
 	mkdir -p $STATE
+	# Only post removes these files: if it did not run, they still hold
 	for s in $SENSORS; do
 		systemctl -q is-active "$s" && echo "$s"
-	done > $STATE/sensors
+	done >> $STATE/sensors
 	[ -s $STATE/sensors ] && systemctl stop $(cat $STATE/sensors)
-	if [ -e /sys/bus/pci/devices/0000:00:00.0/remove ]; then
-		echo 1 > /sys/bus/pci/devices/0000:00:00.0/remove && touch $STATE/pci
+
+	case $(systemctl is-active $CHARGE) in
+	active|activating) touch $STATE/charge; systemctl stop $CHARGE ;;
+	esac
+	cc=$(cat $CC 2>/dev/null)
+	if [ "${cc:-0}" -gt $SAFE ]; then
+		[ -e $STATE/cc ] || echo "$cc" > $STATE/cc
+		echo $SAFE > $CC
+	fi
+
+	# The rescan of the last wake can still run. Removing the port would wait
+	# for it without a limit, so rather sleep with Wi-Fi on this once
+	i=0
+	while systemctl -q is-active $RESCAN && [ $i -lt 5 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	if ! systemctl -q is-active $RESCAN && [ -e $PORT/remove ]; then
+		echo 1 > $PORT/remove
 	fi
 	;;
 post/*)
-	[ -e $STATE/pci ] && echo 1 > /sys/bus/pci/rescan
-	rm -f $STATE/pci
+	# Not here: systemd keeps the session frozen until this script ends, and
+	# a slow Wi-Fi start would leave the tablet awake with a dark screen.
+	# Whenever the port is missing, also if the last rescan did not find it
+	[ -e $PORT ] || systemd-run -q --no-block --collect --unit=$RESCAN \
+		sh -c 'echo 1 > /sys/bus/pci/rescan'
+	if [ -e $STATE/charge ]; then
+		systemctl start --no-block $CHARGE
+	elif [ -s $STATE/cc ]; then
+		cat $STATE/cc > $CC	# nobody else sets it
+	fi
+	rm -f $STATE/charge $STATE/cc
 	[ -s $STATE/sensors ] && systemctl start --no-block $(cat $STATE/sensors)
 	rm -f $STATE/sensors
 	;;
