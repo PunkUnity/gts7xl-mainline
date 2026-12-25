@@ -21,7 +21,7 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 | SoC: Snapdragon 865 (SM8250), CPU cores | ✅ | No CPU frequency work confirmed |
 | RAM | ✅ | Reserved memory follows the stock map |
 | Storage: UFS | ✅ | Booting and running from `userdata` |
-| microSD slot | ✅ | UHS-I SDR104 (sdhc_2, card detect on gpio77) |
+| microSD slot | ✅ | UHS-I SDR104 (sdhc_2, card detect on gpio77). A 1 TB card passed `f3probe` and is mounted as ext4 |
 | Suspend | 🟡 | s2idle: power key, timer and cover wake work; touchscreen off while the cover is closed. The apps side now releases every RPMh vote (0074-0076) `gts7xl-sleep` takes Wi-Fi's PCIe down and pauses the sensor streams, `gts7xl-audio-sleep` (user service, logind delay lock) pauses audio. Drain about 210 -> 120 mA (fuel gauge, 5 min); 164 mA over 10 min on 7.4-rc5. AOSS/DDR sleep not reached yet, see `docs/suspend-drain.md` |
 | Thermal sensors and throttling | ✅ | 24 SoC zones plus `batt-thermal`, `chg-thermal`, `blkt-thermal` (blkt through Samsung's table), `skin-msm-thermal` (next to the SoC, not the skin); the fuel gauge reports batt_thm (was a fixed 25 C), so the skin limiter works. CPU cooling engages at the 90 C trip (`gts7xl-thermal-check --emulate`); 10 min of all-core + GPU load levels off at 85.6 C, under the trip: the SoC's hardware limiter (LMh) holds the cores at about 85 C. The skin limiter stays on batt_thm, the only sensor at the back; blkt follows the charger |
 | Real-time clock | ✅ | PMIC RTC is read-only, so `gts7xl-rtc-offset` keeps an offset on top of it like Android: saved after each NTP sync, applied 4.5 s into boot, before Wi-Fi |
@@ -32,7 +32,7 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 
 | Hardware | State | Notes |
 |---|---|---|
-| Display: 2800x1752 AMOLED, S6TUUM3 | ✅ | Native DSC command mode driver at 60Hz; 120Hz mode offered, not confirmed |
+| Display: 2800x1752 AMOLED, S6TUUM3 | ✅ | Native DSC command mode driver at 60Hz; 120Hz mode offered, not confirmed. The picture froze once on 2026-12-24 while the system lived on, cause unknown, see NOTES.md |
 | Backlight, brightness | ✅ | 0% kept readable (`min_brightness`), automatic brightness from the light sensor |
 | Touchscreen | ✅ | Multitouch |
 | S Pen digitizer | ✅ | Position, pressure, hover, tilt (±63, about degrees; Linux sign convention) and side button confirmed; range fitted with `gts7xl-pen-calibrate` (3x3 targets, writes a udev hwdb entry); a few px of non-linear error at the bottom edge |
@@ -68,10 +68,10 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 | GPS | ✅ | BCM47531 through Broadcom's gpsd in a small Android root built from the tablet's own partitions (`gts7xl-gnss-extract`). `gts7xl-gnss` serves NMEA to GeoClue and powers the chip only while something reads it. First fix in 39 s by a window. Waits for an agent in KDE: the GeoClue demo agent autostarts |
 | Power profiles | ✅ | KDE/GNOME switch through tuned-ppd. `gts7xl-power`: Power Save caps clocks; all profiles step big/prime cores and GPU down when the back (battery thermistor) passes 39/41/46 C; Performance throttles last. Kernel SoC limits unchanged |
 | Charging thermal throttling | ✅ | `gts7xl-charge-control`: ramps down from 38 C battery / 60 C charger, stops at 50 / 80 C (Samsung's limits) |
-| Waydroid, DroidLoom | 🟡 | Android's binder is back since build 2 of v7.4, as the Rust driver with binderfs; tested in QEMU, not on the tablet yet. Waydroid worked up to v7.3 with the same settings for its network (nftables NAT, policy routing, legacy iptables tables): apps and internet at full speed. DroidLoom was never run here. Steps for both, not run yet: `docs/waydroid-droidloom.md` |
+| Waydroid, DroidLoom | 🟡 | On build 2 of v7.4, which has binder as the Rust driver with binderfs. Waydroid 1.6.3 (LineageOS 20) works with touch and controller. DroidLoom 71 ran, but its screen keyboard never opened in Plasma. Our patched packages (DroidLoom 0.1.0-73.1, Waydroid 1.6.3-1.1) are installed since 2026-12-24; Android was not started with them yet. See `docs/waydroid-droidloom.md` |
 | USB gadget (serial, network) | ✅ | |
 | USB host | ✅ | USB 2.0, automatic roles through the MAX77705 Type-C driver (`max77705_usbc`): OTG VBUS for sticks, hubs and headsets, a charger on a hub charges and keeps host. Tray applet "USB-C" picks the gadget mode. See `docs/usbc-dp-research.md` |
-| DisplayPort over USB-C | 🟡 | HDMI through a USB-C hub with its charger: picture up to 4K60 (2 lanes, pin D) and audio ("HDMI" output), automatic on plug-in, both plug orientations. Some hubs need a power cycle after a replug; build 2 of v7.4 has fixes for that (0135-0160), tested in a simulation, not on the tablet yet. No DP when the tablet powers the hub; USB 3 not yet. See `docs/usbc-dp-research.md` |
+| DisplayPort over USB-C | 🟡 | HDMI through a USB-C hub with its charger: picture up to 4K60 (2 lanes, pin D) and audio ("HDMI" output), automatic on plug-in, both plug orientations. Some hubs need a power cycle after a replug; build 2 of v7.4 has fixes for that (0135-0160), tested in a simulation; build 2 runs on the tablet, but no screen was tried with it yet. No DP when the tablet powers the hub; USB 3 not yet. See `docs/usbc-dp-research.md` |
 
 ### Power
 
@@ -119,7 +119,7 @@ Every build is a prerelease under [Releases](https://github.com/JeyKul/gts7xl-ma
 2. Flash `gts7xlwifi-arch-twrp.zip` for the complete system, or write `gts7xlwifi-boot.img` to `boot` to get only the installer. With the image alone, zero `boot` first, blank the first 4KB of `dtbo` and clear byte 0 of `param`; the zip does this for you.
 3. Reboot to system.
 
-The boot image contains a small installer, which needs Wi-Fi. It starts when no system is found, and when volume up is held at power on. It joins Wi-Fi, downloads the rest into RAM, and installs Arch with the desktop you choose: GNOME, KDE or KDE Mobile. KDE Mobile runs but is laggy. A `Reinstall` app on the desktop returns to it.
+The boot image contains a small installer, which needs Wi-Fi. It starts when no system is found, and when volume up is held at power on. It joins Wi-Fi, downloads the rest into RAM, and installs Arch with the desktop you choose: GNOME, KDE or KDE Mobile. KDE Mobile runs but is laggy. KDE is installed as KDE ships it, without patches of ours. A `Reinstall` app on the desktop returns to it.
 
 The zip contains GNOME. Log in as `user`, password `user`, and change the password. The first boot copies firmware and calibration from this tablet's own partitions. Log: `/var/log/gts7xl-firstboot.log`.
 
@@ -147,7 +147,7 @@ Press Power + Vol Up + Vol Down together, release all: reboots to recovery.
 
 - `linux-patches/`: apply to the Linux release in `config/linux.version` (older series are in git history). The newest:
   - 0110-0120: fixes from mainline for memory, heat, GPU, display and Bluetooth. On the tablet since 7.4.0-gts7xl-1
-  - 0121-0124: fixes for binder in Rust. These and the ones below are in 7.4.0-gts7xl-2, which has not run on the tablet yet
+  - 0121-0124: fixes for binder in Rust. These and the ones below are in 7.4.0-gts7xl-2, which runs on the tablet
   - 0125-0134: clocks, DSP signals, cameras, vblank, video decoder, sound formats, GPU memory vote, speaker clock
   - 0135-0137, 0140-0144: DisplayPort link and PHY
   - 0145-0156, 0158-0160: USB-C driver and hot plug
