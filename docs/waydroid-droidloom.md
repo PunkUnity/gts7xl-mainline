@@ -2,9 +2,14 @@
 
 Both run Android on this kernel. Waydroid is Android 13, DroidLoom (by the Denial team) is Android 17. They can be installed side by side. Run one at a time: two Androids and a game do not fit into the tablet's memory, and stopping DroidLoom can cut Waydroid's internet.
 
-Start with Waydroid. It ran on this tablet up to Linux 7.3, plays straight into PulseAudio, and nothing of it starts by itself. If it works, the kernel is right, and a problem in DroidLoom is DroidLoom's. DroidLoom is new here: it needs a bridge for sound, and an open bug (its issue 184) shows broken icons and text on a related Adreno.
+Start with Waydroid. It runs on this tablet, plays straight into PulseAudio, and nothing of it starts by itself. If it works, the kernel is right, and a problem in DroidLoom is DroidLoom's. DroidLoom is new here: it needs a bridge for sound, and an open bug (its issue 184) shows broken icons and text on a related Adreno.
 
-State on 2026-12-23. Not tested: nothing of this page ran on the tablet, and no Android was started anywhere. Tested in a virtual machine on a PC, with a kernel that had our binder patches (0121-0124) but not the rest of 7.4.0-gts7xl-2: Waydroid's container, network, stop and removal, with a small stand-in instead of Android. Binder itself was also tested with the finished 7.4.0-gts7xl-2, in an emulator. The DroidLoom steps come from reading its source (release 70). Open: picture, speed, sound, touch, rotation, controller, Play Store, memory.
+State on 2026-12-25, all on 7.4.0-gts7xl-2:
+
+- Waydroid 1.6.3 with LineageOS 20 works on the tablet, with touch and a controller. Touch with a controller needed the extra file of 2.5.
+- DroidLoom release 71 ran on the tablet. Its screen keyboard never opened in Plasma, see 3.7.
+- Our own packages, waydroid 1.6.3-1.1 and droidloom-runtime 0.1.0-73.1, are installed since 2026-12-24. The Waydroid service starts with them. Not tested: Android itself was not started with either.
+- Not every step below was reported back one by one. Tested only in a virtual machine: removing Waydroid. Only read from source: most DroidLoom steps (release 70). No result on record: speed, sound, rotation, Play Store, long use with little memory.
 
 How to read this page:
 
@@ -136,7 +141,20 @@ You should see: nothing.
 
 Stop Android, tap the icon, wait for its home screen, and only then switch the controller on. A Bluetooth keyboard then also types into Android when another window is in front.
 
-Undo, on the tablet:
+If touch is dead after that: with 1.6.3 as Arch ships it, Android creates its input folder with the wrong owner when a controller is already connected at the start. Either switch the controller on only after Android's home screen is there, or use one of the two fixes:
+
+- An init file in Waydroid's overlay folder that gives /dev/input the right owner. This one is proven on the tablet. Its text is not in this repository yet.
+- Our package waydroid 1.6.3-1.1, which makes that folder from outside before Android starts. Not tested with Android yet. The file above can stay, the two do not get in each other's way.
+
+See if the file is there. It changes nothing. On the tablet:
+
+```
+sudo find /var/lib/waydroid/overlay -type f 
+```
+
+You should see: one line with a name that ends in .rc.
+
+Undo the controller setting, on the tablet:
 
 ```
 waydroid prop set persist.waydroid.uevent false 
@@ -144,7 +162,7 @@ waydroid prop set persist.waydroid.uevent false
 
 ### 2.6 Remove
 
-This deletes Android's apps and data. Stop Android first (2.3).
+This deletes Android's apps and data, and the file of 2.5. Stop Android first (2.3).
 
 On the tablet:
 
@@ -363,6 +381,20 @@ Android's apps and data, gone for good. On the tablet:
 ```
 sudo rm -r /var/lib/droidloom /etc/droidloom 
 ```
+
+### 3.7 The screen keyboard, and our own package
+
+In release 71 the screen keyboard never opened in Plasma, Plasma Mobile included. DroidLoom tells KWin that a text field is active, but since version 2 of that protocol KWin waits for a second request to show the keyboard, and DroidLoom did not send it. A keyboard with keys does not need this.
+
+droidloom-runtime 0.1.0-73.1 is release 73 with our patches; the Android image and the rest stay the official ones of the same release. Not tested: Android was not started with it on the tablet. What it changes, from its source:
+
+- It asks for the screen keyboard.
+- When memory is short, Android apps in the background end. Before, nothing in Android ended them.
+- `droidloomctl stop` no longer waits behind an Android that hangs.
+- A backup asks for the administrator password. Over ssh use sudo.
+- The first start says that your folders are shared with Android.
+
+An official release after 73 replaces our package at the next system update, and with it the fixes.
 
 ## 4. Switching between the two
 

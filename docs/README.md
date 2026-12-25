@@ -16,7 +16,7 @@ What works today is in the status tables of the main [README](../README.md). The
 - [sensors.md](sensors.md): sensor DSP, power rails, rotation and light, troubleshooting.
 - [keyboard-cover.md](keyboard-cover.md): keyboard, closing the cover, tablet mode, the old trackpad stalls.
 - [usbc-dp-research.md](usbc-dp-research.md): USB-C host and HDMI. Plan, protocol, safety rules, results.
-- [waydroid-droidloom.md](waydroid-droidloom.md): Android apps with Waydroid and DroidLoom, step by step. Not run on the tablet yet.
+- [waydroid-droidloom.md](waydroid-droidloom.md): Android apps with Waydroid and DroidLoom, step by step, and what works.
 - [suspend-drain.md](suspend-drain.md): why sleep uses too much power. Where it stands, then the record.
 - [fingerprint.md](fingerprint.md): what Android does for the fingerprint reader and what Linux needs. Not working.
 - [android-frame-timing.md](android-frame-timing.md): frame times of the Android build.
