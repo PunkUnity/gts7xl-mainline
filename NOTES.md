@@ -5,12 +5,34 @@ Open work is in TODO.md, longer pages are listed in docs/README.md.
 
 Patch numbers: entries before 2026-12-06 use the numbers of their day. The move to v7.4-rc5 (2d50e2e) renumbered `linux-patches/`: 0068-0075 are now one lower, 0077-0083 two lower, 0085-0102 three lower. 0076 (UFS lane clocks) and 0084 (drm fence) were dropped. An entry that needs it has a line with today's numbers.
 
+## 2026-12-25: build 3 put together: two display fixes, sleep, double tap to wake
+
+Nothing of 7.4.0-gts7xl-3 has run on the tablet. It was built, and installed and started on a pretend tablet in QEMU. It is build 2 plus 14 patches (172 in all, numbers up to 0174) and one setting. Still on v7.4: kernel.org has no v7.4.1 yet.
+
+- 0161 (upstream) and 0162 (ours): see "what the desktop audit found" below. Whether 0162 ends KWin's EBUSY lines has to be counted.
+- 0163, 0164, 0170: the PCIe port of the Wi-Fi. A resume without a link left the controller off but marked as on for the next sleep, and a config access to it can reset the SoC.
+- 0165: the power key counts as a wakeup event. PowerDevil uses that to light the screen after a wake.
+- 0166 and 0167: our 0075 goes and the upstream fix for the same clock comes. 0075 could deadlock: the PHY is a clock provider, and the clock framework resumes it with its prepare lock held. The price: with the screen off and the tablet awake the display clock keeps its votes, as in mainline. How much that uses is not measured (docs/suspend-drain.md).
+- 0168 (iris, from mainline) and 0169 (UFS): for a failed resume and a failed link. 0169 also acts while the tablet is awake, but only after a link error.
+- 0165 and 0169 were in linux-next on this day and not in mainline yet. The other five upstream patches are in mainline.
+- 0161: a program that closes waits without a limit for its queued VM_BIND jobs. Its text names a second patch, "Destroy the VM_BIND entity when its queue is closed". That one is not in mainline, so a killed program is as open as in build 2.
+- 0171 (cover), 0172 (touch after a failed power on), 0174 (direct charging stops before sleep, the tablet does not sleep if the chip does not confirm it): ours.
+- 0173, ours: double tap to wake from system sleep, with the commands of Samsung's fts1ba90a driver. Off by default, and touch works without it. The switch is power/wakeup of the touchscreen, or `sleep-test.sh doubletap on`. Steps in docs/testing.md, "Build 3".
+- `PM_DEBUG` gives /sys/power/pm_test. The hung task detector was already on in build 2, with its limit of 120 s, so a stuck screen should have left a line if a thread really hung in the kernel. None is on record from 2026-12-24.
+- gts7xl-sleep (runs before and after sleep): the PCI rescan runs in the background, and the charge current goes to its safe value for the sleep. The kernel's installer brings this file along now, no package holds it. It goes in before the kernel, and `install-kernel.sh after` says if it is the right one. The old one is kept as /boot/gts7xl/gts7xl-sleep.before.
+- Tools: sleep-test.sh (one step at a time, always with an alarm), and `freeze-report.sh user@tablet now` for a frozen picture. It replaces the long command of the entry of 2026-12-24.
+- Built from a clean v7.4: 172 patches apply, no setting lost, no compiler warning, the same 1814 modules as build 2, boot image 32899072 bytes, device tree the same as in build 2.
+- Pretend tablet: install over build 2, start, `install-kernel.sh after`: passed. Back to build 2 from the running build 3, and also right after the installation without a restart in between: passed. With the connection cut while the package was being written, the kernel and the new gts7xl-sleep were both in place.
+- Sleep there: pm_test freezer, devices and platform, s2idle with the clock alarm (20 s, 3 times 15 s) and systemd's own suspend (120 s): 8 of 8 good, no kernel warning. The new gts7xl-sleep also ran on build 2 there, once with s2idle and once through systemd. sleep-test.sh had a made-up battery level, QEMU has no battery. All 1813 modules tried: 6 need hardware, tcrypt never stays loaded by design, no oops.
+- QEMU has none of the tablet's chips. So not tested: every driver the 14 patches change, on its hardware. The logic of 0171 to 0174 ran on a PC against made up chips.
+- Sleep stays masked until the tests in docs/testing.md have passed. The way back after installing is 7.4.0-gts7xl-2.
+
 ## 2026-12-25: what the desktop audit found, read from source
 
 Nothing in this entry ran on the tablet. Versions read: KWin, Plasma Mobile and plasma-keyboard 6.8.4 and KDE's branch Plasma/6.8 of 2026-12-23, our 7.4 kernel tree, the start script of Denial.
 
 - "Atomic commit failed: EBUSY" of KWin (entry of 2026-11-04): there is a race in the kernel that can cause it. KWin puts its unused planes into every commit. The kernel tracks a plane without a CRTC with a fake commit, whose flip_done is only completed in drm_atomic_helper_commit_hw_done() (drm_atomic_helper.c:2764). msm sends the page flip event before that, in complete_commit(), and calls disable_commit() in between (msm_atomic.c:316-320). A next commit in that gap gets -EBUSY (drm_atomic_helper.c:2606-2612), and KWin drops the frame. Proven: the gap is in the code. Likely: it is our message. Only the tablet can show if the message goes away.
-- Two patches wait for a build 3 and are not in linux-patches/ yet: 0161 (upstream a2c546e13376, closing a GPU VM waits for its VM_BIND jobs) and 0162 (ours, no -EBUSY for a plane without a CRTC).
+- Two patches for build 3: 0161 (upstream a2c546e13376, closing a GPU VM waits for its VM_BIND jobs) and 0162 (ours, no -EBUSY for a plane without a CRTC).
 - Fixes in KDE's branch for 6.8.5, not in 6.8.4. KWin: transactions that get stuck with nested subsurfaces (bug 529709), colour test with all outputs (written for msm), full-screen primary plane at a modeset (528906), a deleted surface that is still used (529643), two quick resizes around the screen keyboard (459136). Plasma Mobile: the lock screen's notifications took touches meant for the PIN keypad, and the task switcher below.
 - Only in KDE's master, not in the 6.8 branch: the screen keyboard that does not show at the first tap (a01586336e88), the keyboard at the wrong place after a rotation (4461ce9a3732), a second finger that turns a PIN digit into a swipe (f156027dd561).
 - Decision: Plasma stays as KDE ships it. KDE's fixes come with its releases. A patch of our own only together with an offer to KDE. Two small ones for Plasma Mobile are prepared and not sent: a leak of every touch event over a SwipeArea, and the TypeErrors of the task switcher's left corner button.
@@ -19,7 +41,7 @@ Nothing in this entry ran on the tablet. Versions read: KWin, Plasma Mobile and 
 ## 2026-12-24: the display froze, the system lived on
 
 - The picture stood still while the rest of the system went on. Cause unknown. No capture of it is on record, so neither the kernel, KWin nor an app is shown to be at fault. No patch of ours is known to fix it.
-- If it comes back, do not restart. Run this over ssh first and touch the screen when it says so. It only reads. It prints the last log lines, so look through the output before you publish it.
+- (Replaced on 2026-12-25 by `tools/freeze-report.sh user@tablet now`, use that.) If it comes back, do not restart. Run this over ssh first and touch the screen when it says so. It only reads. It prints the last log lines, so look through the output before you publish it.
 
 ```
 sudo sh -c "date; uname -r; uptime; free -m; cat /proc/swaps /proc/pressure/memory /proc/pressure/io /proc/pressure/cpu; for p in \$(pgrep -x kwin_wayland) \$(pgrep -x plasma-keyboard) \$(pgrep -x plasmashell) \$(pgrep droidloom); do echo \"== \$p \$(cat /proc/\$p/comm)\"; grep -E \"State|VmRSS|VmSwap|Threads\" /proc/\$p/status; for t in /proc/\$p/task/*; do echo \"-- \$(cat \$t/comm) \$(cat \$t/wchan)\"; grep State \$t/status; cat \$t/stack; done; done; journalctl -b --no-pager -o short-precise -n 200; dmesg | tail -n 80; echo TOUCH THE SCREEN NOW; for i in 1 2; do echo \"== round \$i\"; date; grep -iE \"fts|touch|msm|dpu|gpu|dsi\" /proc/interrupts; cat /proc/pressure/memory; for f in /sys/kernel/debug/dri/[0-9]/debug/core_irq /sys/kernel/debug/dri/[0-9]/encoder*/status; do echo \"-- \$f\"; cat \$f; done; sleep 5; done; for i in 1 2; do for f in /sys/kernel/debug/dri/[0-9]/state; do echo \"== \$f \$i\"; cat \$f; done; sleep 3; done; echo END" 
