@@ -1,0 +1,411 @@
+From 0332d74d4c2fc1d50ef4dd362d45645f25aea0d5 Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 16:45:16 +0000
+Subject: [PATCH] Input: fts5cu56a - double tap to wake from system sleep
+
+The controller can detect a double tap by itself in its low power mode, and
+the stock system of the Galaxy Tab S7+ uses that to wake the tablet. Do the
+same for system sleep, if user space asks for it with the usual switch:
+
+  echo enabled > /sys/bus/i2c/devices/.../power/wakeup
+
+It is off by default, and then nothing changes: the controller is powered
+down for system sleep. It is also powered down when nobody listens to the
+touchscreen, which includes a closed book cover, because user space
+inhibits the input device then.
+
+If it is on, the suspend callback sends the commands that Samsung's
+fts1ba90a driver sends: low power mode, double tap as the wakeup gesture,
+the time, and the double tap mode of the gesture code. Then it waits for
+late replies, empties the event FIFO and arms the interrupt. If any step
+fails the controller is powered down as before, so sleep never depends on
+this.
+
+The I2C controller can still be asleep when the interrupt comes. The
+handler therefore only switches the interrupt off, and the work that runs
+after resume reads the events, reports KEY_WAKEUP for a double tap and
+brings the controller back to its normal mode. A controller that does not
+confirm that gets a full restart.
+
+KEY_WAKEUP has an input device of its own, so that the touchscreen does not
+turn into a device with keys. If that device cannot be registered, there is
+no switch, and touch works without it. With the switch on, both supplies
+stay on in sleep.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+---
+ drivers/input/touchscreen/fts5cu56a.c | 253 +++++++++++++++++++++++++-
+ 1 file changed, 245 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/input/touchscreen/fts5cu56a.c b/drivers/input/touchscreen/fts5cu56a.c
+index 343be610b..7c012acca 100644
+--- a/drivers/input/touchscreen/fts5cu56a.c
++++ b/drivers/input/touchscreen/fts5cu56a.c
+@@ -8,6 +8,11 @@
+  * (drivers/input/touchscreen/stm/fts5cu56a). Raw-byte writes; reads are
+  * a one-byte register write followed by a read. Events are 16-byte
+  * records drained from a FIFO at reg 0x60/0x61.
++ *
++ * Double tap to wake: with power/wakeup of the I2C device set to "enabled",
++ * the controller stays powered in system sleep in its low power mode, where it
++ * detects the double tap itself. The commands are those of Samsung's fts1ba90a
++ * driver. Off by default.
+  */
+ 
+ #include <linux/delay.h>
+@@ -17,7 +22,10 @@
+ #include <linux/input/touchscreen.h>
+ #include <linux/interrupt.h>
+ #include <linux/module.h>
++#include <linux/pm_wakeup.h>
+ #include <linux/regulator/consumer.h>
++#include <linux/timekeeping.h>
++#include <linux/unaligned.h>
+ #include <linux/workqueue.h>
+ 
+ #define FTS_READ_DEVICE_ID	0x22
+@@ -30,6 +38,17 @@
+ #define FTS_CMD_CLEAR_ALL_EVENT	0x62
+ #define FTS_CMD_SET_TOUCHTYPE	0x30
+ #define FTS_TOUCHTYPE_DEFAULT	0x0061	/* TOUCH | PALM | WET */
++#define FTS_CMD_SET_OPMODE	0x31
++#define FTS_OPMODE_NORMAL	0
++#define FTS_OPMODE_LOWPOWER	1
++#define FTS_CMD_WAKEUP_GESTURE	0x39
++#define FTS_GESTURE_DOUBLETAP	0x02
++/* The part of the firmware that recognizes gestures, "sponge" at Samsung */
++#define FTS_CMD_SPONGE_WRITE	0xaa
++#define FTS_CMD_SPONGE_NOTIFY	0xc0
++#define FTS_SPONGE_MODE		0x00
++#define FTS_SPONGE_MODE_DOUBLETAP	0x20
++#define FTS_SPONGE_UTC		0x10
+ 
+ #define FTS_EVENT_SIZE		16
+ #define FTS_FIFO_MAX		31
+@@ -38,6 +57,13 @@
+ #define FTS_EV_COORDINATE	0
+ #define FTS_EV_STATUS		1
+ 
++/* Gesture event (2), type double tap (1), Samsung's own (1); then its ID */
++#define FTS_EV_DOUBLETAP	0x46
++#define FTS_DOUBLETAP_WAKEUP	1
++
++/* Status event in reply to a command: this, 0x01, the command's bytes */
++#define FTS_EV_ECHO		0x43
++
+ #define FTS_ACT_PRESS		1
+ #define FTS_ACT_MOVE		2
+ #define FTS_ACT_RELEASE		3
+@@ -50,10 +76,13 @@
+ struct fts5_data {
+ 	struct i2c_client *client;
+ 	struct input_dev *input;
++	struct input_dev *wake_key;	/* KEY_WAKEUP, for a double tap in sleep */
+ 	struct regulator_bulk_data supplies[2];
+ 	struct touchscreen_properties prop;
+ 	bool powered;
+ 	bool irq_on;		/* powered and somebody listens */
++	bool gesture;		/* in low power mode, or on the way out of it */
++	bool irq_parked;	/* came in low power mode, for resume_work */
+ 	struct work_struct resume_work;
+ };
+ 
+@@ -163,6 +192,18 @@ static irqreturn_t fts5_irq_handler(int irq, void *dev_id)
+ 	u8 data[FTS_FIFO_MAX * FTS_EVENT_SIZE];
+ 	int left, i;
+ 
++	/*
++	 * The I2C controller may still be asleep, or may be going to: keep the
++	 * line quiet and leave the events to resume_work. This also ends a
++	 * suspend that is still under way.
++	 */
++	if (READ_ONCE(ts->gesture)) {
++		disable_irq_nosync(irq);
++		WRITE_ONCE(ts->irq_parked, true);
++		pm_wakeup_hard_event(&ts->client->dev);
++		return IRQ_HANDLED;
++	}
++
+ 	if (fts5_read(ts, FTS_READ_ONE_EVENT, data, FTS_EVENT_SIZE))
+ 		return IRQ_HANDLED;
+ 
+@@ -257,15 +298,11 @@ static int fts5_power_on(struct fts5_data *ts)
+ 	return ret;
+ }
+ 
+-static void fts5_power_off(struct fts5_data *ts)
++/* Lift any finger still down, or it stays pressed until the next touch */
++static void fts5_release_all(struct fts5_data *ts)
+ {
+ 	int i;
+ 
+-	if (!ts->powered)
+-		return;
+-	regulator_bulk_disable(ARRAY_SIZE(ts->supplies), ts->supplies);
+-	ts->powered = false;
+-	/* Lift any finger still down, or it stays pressed until the next touch */
+ 	for (i = 0; i < FTS_FINGER_MAX; i++) {
+ 		input_mt_slot(ts->input, i);
+ 		input_mt_report_slot_inactive(ts->input);
+@@ -274,6 +311,168 @@ static void fts5_power_off(struct fts5_data *ts)
+ 	input_sync(ts->input);
+ }
+ 
++static void fts5_power_off(struct fts5_data *ts)
++{
++	if (!ts->powered)
++		return;
++	regulator_bulk_disable(ARRAY_SIZE(ts->supplies), ts->supplies);
++	ts->powered = false;
++	fts5_release_all(ts);
++}
++
++/* Read one event. Returns 1, 0 if there is none, or an error. */
++static int fts5_next_event(struct fts5_data *ts, u8 *ev, bool *tapped)
++{
++	int ret = fts5_read(ts, FTS_READ_ONE_EVENT, ev, FTS_EVENT_SIZE);
++
++	if (ret)
++		return ret;
++	if (ev[0] == FTS_EV_DOUBLETAP && ev[1] == FTS_DOUBLETAP_WAKEUP)
++		*tapped = true;
++	return ev[0] != 0;
++}
++
++/*
++ * Empty the FIFO, which releases the interrupt line. Events can come late, so
++ * it only counts as empty when a second read a little later finds none either.
++ */
++static int fts5_drain(struct fts5_data *ts, bool *tapped)
++{
++	u8 ev[FTS_EVENT_SIZE];
++	int i, ret, empty = 0;
++
++	for (i = 0; i < 2 * FTS_FIFO_MAX; i++) {
++		ret = fts5_next_event(ts, ev, tapped);
++		if (ret < 0)
++			return ret;
++		if (ret) {
++			empty = 0;
++			continue;
++		}
++		if (++empty == 2)
++			return 0;
++		msleep(20);
++	}
++	return -EBUSY;
++}
++
++static int fts5_set_opmode(struct fts5_data *ts, u8 mode, bool *tapped)
++{
++	const u8 cmd[] = { FTS_CMD_SET_OPMODE, mode };
++	u8 ev[FTS_EVENT_SIZE];
++	int ret, empty = 0, events = 0;
++
++	ret = fts5_write(ts, cmd, sizeof(cmd));
++	if (ret)
++		return ret;
++
++	while (empty < 25 && events < 4 * FTS_FIFO_MAX) {
++		ret = fts5_next_event(ts, ev, tapped);
++		if (ret < 0)
++			return ret;
++		if (!ret) {
++			empty++;
++			msleep(20);
++			continue;
++		}
++		if (ev[0] == FTS_EV_ECHO && ev[1] == 0x01 &&
++		    ev[2] == cmd[0] && ev[3] == cmd[1])
++			return 0;
++		events++;
++	}
++	return -ETIMEDOUT;
++}
++
++static int fts5_sponge_write(struct fts5_data *ts, u8 offset, const u8 *val, int len)
++{
++	const u8 notify[] = { FTS_CMD_SPONGE_NOTIFY, 0, offset };
++	u8 cmd[3 + 4] = { FTS_CMD_SPONGE_WRITE, 0, offset };
++	int ret;
++
++	memcpy(&cmd[3], val, len);
++	ret = fts5_write(ts, cmd, 3 + len);
++	return ret ?: fts5_write(ts, notify, sizeof(notify));
++}
++
++/* Leaves the interrupt off and the controller as it is */
++static void fts5_gesture_end(struct fts5_data *ts)
++{
++	int irq = ts->client->irq;
++
++	disable_irq(irq);
++	ts->irq_on = false;
++	if (ts->irq_parked)
++		enable_irq(irq);
++	ts->irq_parked = false;
++	WRITE_ONCE(ts->gesture, false);
++}
++
++/* On an error the caller switches the controller off */
++static int fts5_gesture_begin(struct fts5_data *ts)
++{
++	static const u8 doubletap[] = { FTS_CMD_WAKEUP_GESTURE, FTS_GESTURE_DOUBLETAP };
++	static const u8 mode = FTS_SPONGE_MODE_DOUBLETAP;
++	int irq = ts->client->irq;
++	bool tapped = false;	/* not of interest on the way into sleep */
++	u8 utc[4];
++	int ret;
++
++	if (!ts->irq_on)
++		return -ENODEV;
++
++	disable_irq(irq);
++	ts->irq_on = false;
++
++	put_unaligned_le32(ktime_get_real_seconds(), utc);
++	ret = fts5_set_opmode(ts, FTS_OPMODE_LOWPOWER, &tapped);
++	if (!ret)
++		ret = fts5_write(ts, doubletap, sizeof(doubletap));
++	if (!ret)
++		ret = fts5_sponge_write(ts, FTS_SPONGE_UTC, utc, sizeof(utc));
++	if (!ret)
++		ret = fts5_sponge_write(ts, FTS_SPONGE_MODE, &mode, sizeof(mode));
++	/* A late reply to one of these commands would wake the system at once */
++	if (!ret) {
++		msleep(30);
++		ret = fts5_drain(ts, &tapped);
++	}
++	if (!ret)
++		ret = enable_irq_wake(irq);
++	if (ret) {
++		dev_warn(&ts->client->dev, "no double tap in this sleep: %d\n", ret);
++		return ret;
++	}
++
++	fts5_release_all(ts);
++	WRITE_ONCE(ts->gesture, true);
++	enable_irq(irq);
++	ts->irq_on = true;
++	return 0;
++}
++
++/* Back to normal touch, and report a double tap */
++static int fts5_gesture_finish(struct fts5_data *ts)
++{
++	bool woke = ts->irq_parked, tapped = false;
++	int ret;
++
++	fts5_gesture_end(ts);
++	/* The echo of the next command must not push the gesture out */
++	ret = fts5_drain(ts, &tapped);
++	if (!ret)
++		ret = fts5_set_opmode(ts, FTS_OPMODE_NORMAL, &tapped);
++	if (tapped) {
++		input_report_key(ts->wake_key, KEY_WAKEUP, 1);
++		input_sync(ts->wake_key);
++		input_report_key(ts->wake_key, KEY_WAKEUP, 0);
++		input_sync(ts->wake_key);
++	}
++	if (woke || tapped)
++		dev_info(&ts->client->dev, "touch interrupt in sleep, %s\n",
++			 tapped ? "double tap" : "no double tap");
++	return ret;
++}
++
+ static int fts5_start(struct fts5_data *ts)
+ {
+ 	int ret = fts5_power_on(ts);
+@@ -289,6 +488,8 @@ static int fts5_start(struct fts5_data *ts)
+ 
+ static void fts5_stop(struct fts5_data *ts)
+ {
++	if (ts->gesture)
++		fts5_gesture_end(ts);
+ 	/* Still off after a failed start: one more disable would never be undone */
+ 	if (ts->irq_on) {
+ 		disable_irq(ts->client->irq);
+@@ -314,8 +515,12 @@ static int fts5_suspend(struct device *dev)
+ 	/* a resume still powering up finishes first */
+ 	flush_work(&ts->resume_work);
+ 	guard(mutex)(&ts->input->mutex);
+-	if (input_device_enabled(ts->input))
+-		fts5_stop(ts);
++	if (!input_device_enabled(ts->input))
++		return 0;
++	/* Not with a closed cover: the input device is inhibited then */
++	if (ts->wake_key && device_may_wakeup(dev) && !fts5_gesture_begin(ts))
++		return 0;
++	fts5_stop(ts);
+ 	return 0;
+ }
+ 
+@@ -328,6 +533,11 @@ static void fts5_resume_work(struct work_struct *work)
+ 	struct fts5_data *ts = container_of(work, struct fts5_data, resume_work);
+ 
+ 	guard(mutex)(&ts->input->mutex);
++	/* A controller that does not come back gets a real power cycle */
++	if (ts->gesture && fts5_gesture_finish(ts)) {
++		dev_warn(&ts->client->dev, "stuck in low power mode, restarting\n");
++		fts5_power_off(ts);
++	}
+ 	if (input_device_enabled(ts->input) && fts5_start(ts))
+ 		dev_err(&ts->client->dev, "resume failed\n");
+ }
+@@ -336,12 +546,31 @@ static int fts5_resume(struct device *dev)
+ {
+ 	struct fts5_data *ts = i2c_get_clientdata(to_i2c_client(dev));
+ 
++	if (ts->gesture)
++		disable_irq_wake(ts->client->irq);
+ 	queue_work(system_unbound_wq, &ts->resume_work);
+ 	return 0;
+ }
+ 
+ static DEFINE_SIMPLE_DEV_PM_OPS(fts5_pm_ops, fts5_suspend, fts5_resume);
+ 
++/* A device of its own: the touchscreen stays one without keys */
++static int fts5_add_wake_key(struct fts5_data *ts)
++{
++	struct input_dev *key = devm_input_allocate_device(&ts->client->dev);
++	int ret;
++
++	if (!key)
++		return -ENOMEM;
++	key->name = "STM FTS Double Tap";
++	key->id.bustype = BUS_I2C;
++	input_set_capability(key, EV_KEY, KEY_WAKEUP);
++	ret = input_register_device(key);
++	if (!ret)
++		ts->wake_key = key;
++	return ret;
++}
++
+ static int fts5_probe(struct i2c_client *client)
+ {
+ 	struct fts5_data *ts;
+@@ -412,6 +641,13 @@ static int fts5_probe(struct i2c_client *client)
+ 	if (ret)
+ 		goto err_disable;
+ 
++	/* Touch does not depend on this. User space decides, through power/wakeup */
++	ret = fts5_add_wake_key(ts);
++	if (ret)
++		dev_warn(&client->dev, "no double tap to wake: %d\n", ret);
++	else
++		device_set_wakeup_capable(&client->dev, true);
++
+ 	return 0;
+ 
+ err_disable:
+@@ -423,6 +659,7 @@ static void fts5_remove(struct i2c_client *client)
+ {
+ 	struct fts5_data *ts = i2c_get_clientdata(client);
+ 
++	device_init_wakeup(&client->dev, false);
+ 	cancel_work_sync(&ts->resume_work);
+ 	/* The input device goes after this; its close then finds the power off */
+ 	if (ts->powered) {
+-- 
+2.43.0
+

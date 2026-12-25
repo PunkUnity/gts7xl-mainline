@@ -1,0 +1,115 @@
+From 0b5c6fad873f323ffcd2ce770ab374fbcb67e0c2 Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 16:45:16 +0000
+Subject: [PATCH] power: supply: pca9468: stop direct charging before system
+ sleep
+
+Direct charging is only safe while the control loop runs: once a second it
+checks the battery's temperature and voltage and the chip's faults. The
+loop is on a freezable workqueue and stands still in system sleep.
+
+The driver holds a wakeup source while it charges, but that only prevents a
+suspend that was started through /sys/power/wakeup_count. rtcwake or
+"systemctl suspend" do not use it, and the charge pump then keeps running
+with nobody watching it.
+
+Put the pump in standby and leave PPS in the suspend callback. The main
+charger goes on with a fixed voltage. Then read back whether the chip is in
+standby, write it again if not, and refuse to sleep if that does not help.
+Do this for every sleep, also when the loop is idle: pca9468_stop() goes
+idle even if its write did not reach the chip. A chip that does not answer
+only blocks sleep if it was started since its last confirmed standby. The
+work of the loop is still queued, so direct charging starts again after
+resume.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+---
+ drivers/power/supply/pca9468_charger.c | 44 ++++++++++++++++++++++++++
+ 1 file changed, 44 insertions(+)
+
+diff --git a/drivers/power/supply/pca9468_charger.c b/drivers/power/supply/pca9468_charger.c
+index 83ca6679f2..f717b4a841 100644
+--- a/drivers/power/supply/pca9468_charger.c
++++ b/drivers/power/supply/pca9468_charger.c
+@@ -18,6 +18,7 @@
+  * DC CV mode), down to the top-off current; then the MAX77705 finishes.
+  */
+ 
++#include <linux/cleanup.h>
+ #include <linux/delay.h>
+ #include <linux/i2c.h>
+ #include <linux/jiffies.h>
+@@ -112,6 +113,7 @@ struct pca9468 {
+ 	bool cv;			/* in the constant voltage phase */
+ 	bool done;			/* finished since attach */
+ 	const char *stop_reason;
++	bool maybe_on;			/* started, standby not read back since */
+ 
+ 	/* last measurement, for the power supply */
+ 	int iin_ua, vin_uv, vbat_uv, die_c;
+@@ -171,6 +173,7 @@ static int pca9468_enable(struct pca9468 *pc, bool on)
+ 	int ret = 0;
+ 
+ 	if (on) {
++		pc->maybe_on = true;
+ 		ret |= pca9468_wr(pc, PCA9468_REG_TEST_MODE, 0x5b);
+ 		ret |= pca9468_upd(pc, 0x3d, 0x08, 0x00);
+ 		ret |= pca9468_wr(pc, 0x41, 0x00);
+@@ -684,6 +687,46 @@ static void pca9468_i2c_shutdown(struct i2c_client *client)
+ 	mutex_unlock(&pc->lock);
+ }
+ 
++/* Written again if it is not set: pca9468_stop() does not notice a lost write */
++static int pca9468_confirm_standby(struct pca9468 *pc)
++{
++	int ret, tries;
++
++	for (tries = 0; ; tries++) {
++		ret = pca9468_rd(pc, PCA9468_REG_START_CTRL);
++		if (ret >= 0 && (ret & PCA9468_START_STANDBY)) {
++			pc->maybe_on = false;
++			return 0;
++		}
++		if (tries == 2)
++			break;
++		pca9468_enable(pc, false);
++	}
++	/* No answer, but nobody has started it since it was in standby */
++	if (ret < 0 && !pc->maybe_on)
++		return 0;
++	dev_err(pc->dev, "no standby (%d), not going to sleep\n", ret);
++	return ret < 0 ? ret : -EBUSY;
++}
++
++/*
++ * The control loop with its temperature and voltage limits stands still in
++ * system sleep. pm_stay_awake() alone does not prevent that: it only stops a
++ * suspend that was started through wakeup_count. Resume needs no callback, the
++ * loop's work is still queued and starts again if the conditions are met.
++ */
++static int pca9468_suspend(struct device *dev)
++{
++	struct pca9468 *pc = i2c_get_clientdata(to_i2c_client(dev));
++
++	guard(mutex)(&pc->lock);
++	pca9468_stop(pc, "system sleep", false);
++	/* Also when idle: an earlier stop may not have reached the chip */
++	return pca9468_confirm_standby(pc);
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(pca9468_pm_ops, pca9468_suspend, NULL);
++
+ static const struct of_device_id pca9468_of_match[] = {
+ 	{ .compatible = "nxp,pca9468" },
+ 	{ }
+@@ -694,6 +737,7 @@ static struct i2c_driver pca9468_driver = {
+ 	.driver = {
+ 		.name = "pca9468",
+ 		.of_match_table = pca9468_of_match,
++		.pm = pm_sleep_ptr(&pca9468_pm_ops),
+ 	},
+ 	.probe = pca9468_probe,
+ 	.shutdown = pca9468_i2c_shutdown,
+-- 
+2.43.0
+

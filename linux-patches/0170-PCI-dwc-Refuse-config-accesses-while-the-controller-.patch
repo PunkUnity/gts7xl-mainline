@@ -1,0 +1,64 @@
+From 261e822f621123a9537800d32099cc9dcaac8fe0 Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 16:43:23 +0000
+Subject: [PATCH] PCI: dwc: Refuse config accesses while the controller is
+ powered down
+
+If the link does not come up in time, dw_pcie_resume_noirq() switches the
+clocks and the PHY off again and leaves pci->suspended set. The PM core goes
+on resuming the devices on the bus nevertheless, and user space can start a
+rescan later. Both read the config space, and an access to the registers of
+an unclocked controller ends in an SError or a reset of the SoC.
+
+Let the map_bus callbacks return NULL in that state. The PCI core then sees
+an empty bus until a later system resume brings the controller back.
+
+Nothing needs the config space while the flag is set for a normal suspend:
+the controller goes down after and comes up before the devices on its bus.
+
+This covers config accesses only. Masking or unmasking an MSI of a device
+that is still there writes a controller register too, and is as unsafe as
+before while the controller is down.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+---
+ drivers/pci/controller/dwc/pcie-designware-host.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/pci/controller/dwc/pcie-designware-host.c b/drivers/pci/controller/dwc/pcie-designware-host.c
+index 9a2dc7afb2..3564c86bfd 100644
+--- a/drivers/pci/controller/dwc/pcie-designware-host.c
++++ b/drivers/pci/controller/dwc/pcie-designware-host.c
+@@ -736,6 +736,10 @@ static void __iomem *dw_pcie_other_conf_map_bus(struct pci_bus *bus,
+ 	int type, ret;
+ 	u32 busdev;
+ 
++	/* Powered down: even the check for the link would be a DBI access */
++	if (pci->suspended)
++		return NULL;
++
+ 	/*
+ 	 * Checking whether the link is up here is a last line of defense
+ 	 * against platforms that forward errors on the system bus as
+@@ -830,7 +834,7 @@ void __iomem *dw_pcie_own_conf_map_bus(struct pci_bus *bus, unsigned int devfn,
+ 	struct dw_pcie_rp *pp = bus->sysdata;
+ 	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
+ 
+-	if (PCI_SLOT(devfn) > 0)
++	if (pci->suspended || PCI_SLOT(devfn) > 0)
+ 		return NULL;
+ 
+ 	return pci->dbi_base + where;
+@@ -844,6 +848,9 @@ static void __iomem *dw_pcie_ecam_conf_map_bus(struct pci_bus *bus, unsigned int
+ 	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
+ 	unsigned int busn = bus->number;
+ 
++	if (pci->suspended)
++		return NULL;
++
+ 	if (busn > 0)
+ 		return pci_ecam_map_bus(bus, devfn, where);
+ 
+-- 
+2.43.0
+

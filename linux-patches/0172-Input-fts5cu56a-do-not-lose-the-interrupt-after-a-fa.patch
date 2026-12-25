@@ -1,0 +1,109 @@
+From 7eabd04487565203a833523c686b500885f7ae91 Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 16:44:01 +0000
+Subject: [PATCH] Input: fts5cu56a - do not lose the interrupt after a failed
+ power on
+
+fts5_stop() always disables the interrupt, but fts5_start() enables it only
+after the controller has powered on. If that fails after system sleep, the
+next stop (the device is closed, the cover is closed, the tablet sleeps
+again) disables the interrupt a second time. Every later start undoes only
+one of the two, so touch stays dead until the driver is bound again or the
+tablet restarts, although the controller works.
+
+The same happens when the device is closed after resume, but before the work
+that starts the controller has run.
+
+Remember whether the interrupt is enabled. Also try to power on a second
+time before giving up, because after a failed resume nothing else does until
+the device is opened again.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+---
+ drivers/input/touchscreen/fts5cu56a.c | 41 ++++++++++++++++++++-------
+ 1 file changed, 31 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/input/touchscreen/fts5cu56a.c b/drivers/input/touchscreen/fts5cu56a.c
+index 1f6e303db2..343be610b5 100644
+--- a/drivers/input/touchscreen/fts5cu56a.c
++++ b/drivers/input/touchscreen/fts5cu56a.c
+@@ -53,6 +53,7 @@ struct fts5_data {
+ 	struct regulator_bulk_data supplies[2];
+ 	struct touchscreen_properties prop;
+ 	bool powered;
++	bool irq_on;		/* powered and somebody listens */
+ 	struct work_struct resume_work;
+ };
+ 
+@@ -218,17 +219,10 @@ static int fts5_hw_init(struct fts5_data *ts)
+ 	return 0;
+ }
+ 
+-/*
+- * Off while nobody listens (input closed or inhibited, e.g. by a closed book
+- * cover, whose keys otherwise register as touches) and during system sleep,
+- * where its interrupts kept waking the SoC.
+- */
+-static int fts5_power_on(struct fts5_data *ts)
++static int fts5_try_power_on(struct fts5_data *ts)
+ {
+ 	int ret;
+ 
+-	if (ts->powered)
+-		return 0;
+ 	ret = regulator_bulk_enable(ARRAY_SIZE(ts->supplies), ts->supplies);
+ 	if (ret)
+ 		return ret;
+@@ -243,6 +237,26 @@ static int fts5_power_on(struct fts5_data *ts)
+ 	return 0;
+ }
+ 
++/*
++ * Off while nobody listens (input closed or inhibited, e.g. by a closed book
++ * cover, whose keys otherwise register as touches) and during system sleep,
++ * where its interrupts kept waking the SoC.
++ */
++static int fts5_power_on(struct fts5_data *ts)
++{
++	int ret;
++
++	if (ts->powered)
++		return 0;
++	ret = fts5_try_power_on(ts);
++	if (ret) {
++		/* Once more, after a pause with our two supplies off */
++		msleep(100);
++		ret = fts5_try_power_on(ts);
++	}
++	return ret;
++}
++
+ static void fts5_power_off(struct fts5_data *ts)
+ {
+ 	int i;
+@@ -266,13 +280,20 @@ static int fts5_start(struct fts5_data *ts)
+ 
+ 	if (ret)
+ 		return ret;
+-	enable_irq(ts->client->irq);
++	if (!ts->irq_on) {
++		enable_irq(ts->client->irq);
++		ts->irq_on = true;
++	}
+ 	return 0;
+ }
+ 
+ static void fts5_stop(struct fts5_data *ts)
+ {
+-	disable_irq(ts->client->irq);
++	/* Still off after a failed start: one more disable would never be undone */
++	if (ts->irq_on) {
++		disable_irq(ts->client->irq);
++		ts->irq_on = false;
++	}
+ 	fts5_power_off(ts);
+ }
+ 
+-- 
+2.43.0
+

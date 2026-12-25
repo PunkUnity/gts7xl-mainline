@@ -1,0 +1,108 @@
+From 290604b886e4a433ea9939d87d32edee0817276a Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 16:43:49 +0000
+Subject: [PATCH] Input: samsung-stm32-pogo - keep the cover able to wake the
+ tablet
+
+The connect line of the pogo connector can drop for a moment, for example
+while the cover is being closed. The driver then cuts the keyboard's power
+and turns it on again from a delayed work 250 ms later. If the tablet goes
+to sleep in between, the keyboard stays off for the whole sleep: it does
+not see the cover open and does not wake the tablet.
+
+Settle the connection in the suspend callback. Switch the interrupt of the
+connect line off, give a line that has just dropped the same 250 ms to come
+back, and set the power to match. Arm the wake interrupt only for a
+keyboard that has power. A keyboard that is powered on here gets 300 ms to
+announce itself, or its first frame would end the sleep at once.
+
+Look at the connection again after resume, because the keyboard can have
+come or gone meanwhile.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+---
+ drivers/input/keyboard/samsung-stm32-pogo.c | 38 +++++++++++++++++----
+ 1 file changed, 32 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/input/keyboard/samsung-stm32-pogo.c b/drivers/input/keyboard/samsung-stm32-pogo.c
+index 6dcf2d1397..c351432c80 100644
+--- a/drivers/input/keyboard/samsung-stm32-pogo.c
++++ b/drivers/input/keyboard/samsung-stm32-pogo.c
+@@ -68,6 +68,7 @@ struct pogo_kbd {
+ 	bool wake_armed;
+ 	struct regulator *vdd;
+ 	struct gpio_desc *conn;
++	int conn_irq;
+ 	struct delayed_work conn_work;
+ 	struct delayed_work check_ic_work;
+ 	struct delayed_work tablet_work;
+@@ -436,7 +437,6 @@ static int pogo_probe(struct i2c_client *client)
+ 	struct device *dev = &client->dev;
+ 	struct gpio_desc *reset, *boot;
+ 	struct pogo_kbd *kbd;
+-	int conn_irq;
+ 	int ret;
+ 
+ 	kbd = devm_kzalloc(dev, sizeof(*kbd), GFP_KERNEL);
+@@ -538,11 +538,11 @@ static int pogo_probe(struct i2c_client *client)
+ 	if (ret)
+ 		return ret;
+ 
+-	conn_irq = gpiod_to_irq(kbd->conn);
+-	if (conn_irq < 0)
+-		return dev_err_probe(dev, conn_irq, "failed to get conn irq\n");
++	kbd->conn_irq = gpiod_to_irq(kbd->conn);
++	if (kbd->conn_irq < 0)
++		return dev_err_probe(dev, kbd->conn_irq, "failed to get conn irq\n");
+ 
+-	ret = devm_request_threaded_irq(dev, conn_irq, NULL, pogo_conn_irq,
++	ret = devm_request_threaded_irq(dev, kbd->conn_irq, NULL, pogo_conn_irq,
+ 					IRQF_ONESHOT | IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING,
+ 					"pogo-conn", kbd);
+ 	if (ret)
+@@ -561,8 +561,29 @@ static int pogo_probe(struct i2c_client *client)
+ static int pogo_suspend(struct device *dev)
+ {
+ 	struct pogo_kbd *kbd = i2c_get_clientdata(to_i2c_client(dev));
++	bool connected, was_off;
++	int i;
+ 
+-	kbd->wake_armed = device_may_wakeup(dev) && kbd->connected &&
++	/*
++	 * Closing the cover can break the contact for a moment, which cuts the
++	 * keyboard's power until conn_work turns it on again. Asleep nothing
++	 * would, and a keyboard without power cannot wake the tablet: settle
++	 * the connection now and leave it alone until resume.
++	 */
++	disable_irq(kbd->conn_irq);
++	cancel_delayed_work_sync(&kbd->conn_work);
++	connected = gpiod_get_value_cansleep(kbd->conn);
++	for (i = 0; i < 25 && kbd->connected && !connected; i++) {
++		msleep(10);
++		connected = gpiod_get_value_cansleep(kbd->conn);
++	}
++	was_off = !READ_ONCE(kbd->powered);
++	pogo_set_connected(kbd, connected);
++	/* The MCU announces itself after power on, which must not wake us */
++	if (was_off && READ_ONCE(kbd->powered))
++		msleep(300);
++
++	kbd->wake_armed = device_may_wakeup(dev) && READ_ONCE(kbd->powered) &&
+ 			  !enable_irq_wake(kbd->client->irq);
+ 	return 0;
+ }
+@@ -574,6 +595,11 @@ static int pogo_resume(struct device *dev)
+ 	if (kbd->wake_armed)
+ 		disable_irq_wake(kbd->client->irq);
+ 	kbd->wake_armed = false;
++
++	/* The keyboard can have come or gone during sleep */
++	enable_irq(kbd->conn_irq);
++	mod_delayed_work(system_wq, &kbd->conn_work, msecs_to_jiffies(250));
++	mod_delayed_work(system_wq, &kbd->tablet_work, msecs_to_jiffies(2000));
+ 	return 0;
+ }
+ 
+-- 
+2.43.0
+
