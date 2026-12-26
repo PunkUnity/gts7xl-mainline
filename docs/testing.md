@@ -5,7 +5,8 @@ Tests for the tablet, one section each. This page replaces `PANEL-TEST.md`, `TES
 Where things stand:
 
 - After a new kernel: the first four tests passed on v7.4 (7.4.0-gts7xl-1), the last ones are open.
-- Build 3 (7.4.0-gts7xl-3): nothing run on the tablet yet. It has the sleep tests.
+- Build 4 (7.4.0-gts7xl-4): not run on the tablet yet. A short list.
+- Build 3 (7.4.0-gts7xl-3): runs on the tablet since 2026-12-25, sleep included. The rest of its list is open.
 - Build 2 (7.4.0-gts7xl-2): runs on the tablet since 2026-12-23. Its list is still open.
 - Clock across reboots: confirmed 2026-11-08. The optional patch is untested.
 - Sensors: confirmed 2026-11-08, magnetometer calibration 2026-12-05.
@@ -52,9 +53,39 @@ Steps 1 to 4 passed on v7.4 (2026-12-23). Not run on v7.4 yet:
 8. Direct charging: a PPS charger, battery below 80 %.
 9. A picture and sound over HDMI, through a hub with its own charger.
 
-## Build 3 (nothing run on the tablet yet)
+## Build 4 (not run on the tablet yet)
 
-What 7.4.0-gts7xl-3 changes: 0161-0174, `PM_DEBUG`, and the script that runs before and after sleep. Sleep stays masked until the tests below have passed.
+What 7.4.0-gts7xl-4 changes: 0175-0187, `RTC_HCTOSYS` off, four settings that name a hang in the log, the package `gts7xl-tapwake`, and the sleep script writes what ended a sleep. Why: NOTES.md, 2026-12-26.
+
+1. Let the screen go dark or press the power key, wait 5 seconds, double tap the glass. The picture comes back. If not, this says what is missing:
+
+       gts7xl-tapwake check 
+
+   You should see `TAPWAKE-OK` in the last line. If it still counts 0 touch wakeups after several tries, the kernel's part is at fault, otherwise the service or PowerDevil.
+
+2. The same after a sleep. This prints what ended each one:
+
+       journalctl -b -t gts7xl-sleep --no-pager 
+
+3. Everything else at once, after a day of use. It should print nothing:
+
+       sudo dmesg | grep -E "mailbox cmd 2|dCurWriteBoosterBufferSize read failed|error turning SE resources|display on failed" 
+
+4. The dates of the last starts. The new ones do not begin in 1970:
+
+       journalctl --list-boots --no-pager | tail -n 3 
+
+5. Only if the tablet restarts by itself: the last lines of the kernel before it.
+
+       sudo sh -c 'tail -n 60 $(find /sys/fs/pstore /var/lib/systemd/pstore -name "console-ramoops*" | sort | tail -n 1)' 
+
+Back to build 3, then restart. The service stays and does no harm there: it lights the screen only when the kernel reports a double tap.
+
+    sudo bash install-kernel.sh back 
+
+## Build 3 (runs, the rest of the list is open)
+
+What 7.4.0-gts7xl-3 changes: 0161-0174, `PM_DEBUG`, and the script that runs before and after sleep. Sleep passed in daily use: 4 h 37 min, 33 min and 17 s (2026-12-26).
 
 ### Display
 
@@ -136,7 +167,7 @@ If ssh does not come back: wait for the alarm plus 4 minutes, then press the pow
 
 ### Double tap to wake
 
-Off by default. With it off, the touchscreen has no power in sleep, as before. It is the usual switch `power/wakeup` of the touchscreen (I2C address 0x49), and it holds until the next restart. Only after step 4 above is good:
+From build 4 on it is on, because the package `gts7xl-tapwake` brings the rule for it. On build 3 alone it is off. With it off, the touchscreen has no power in sleep. It is the usual switch `power/wakeup` of the touchscreen (I2C address 0x49). By hand it holds until the next restart:
 
     sudo bash sleep-test.sh doubletap on 
 
@@ -144,11 +175,7 @@ You should see `double tap to wake: enabled`. Then run the `wake` test and doubl
 
     sudo bash sleep-test.sh doubletap off 
 
-It does nothing with the Book Cover closed, because the touchscreen is off then, and nothing on a dark screen of a tablet that is awake; that one is KDE's own setting. Look once if the on-screen keyboard still opens in KDE: the driver now has a second input device with one key, `STM FTS Double Tap`. If that device is missing, `dmesg` has the line "no double tap to wake"; touch works without it. If the touchscreen does not answer at all, opening it takes about twice as long as before, because 0172 tries a second time.
-
-To keep it on, after all tests, a udev rule in `/etc/udev/rules.d/91-gts7xl-doubletap.rules` (written from the documentation of udev, not tried):
-
-    ACTION=="bind", SUBSYSTEM=="i2c", DRIVER=="fts5cu56a", ATTR{power/wakeup}="enabled"
+It does nothing with the Book Cover closed, because the touchscreen is off then. On build 3 it does nothing on a dark screen of a tablet that is awake; build 4 has that. Look once if the on-screen keyboard still opens in KDE: the driver now has a second input device with one key, `STM FTS Double Tap`. If that device is missing, `dmesg` has the line "no double tap to wake"; touch works without it. If the touchscreen does not answer at all, opening it takes about twice as long as before, because 0172 tries a second time.
 
 ### Back
 
@@ -356,11 +383,11 @@ Result, 2026-11-04, before 0078: five boots across modes 0, 1 and 2. Every mode 
 
 ## What survives a crash (not run yet)
 
-Open question from 2026-12-22: after a key reset there was no kernel log in ramoops. That does not show that the memory was lost: `gts7xl-hw` sets the console level to 1, and later messages then never reach ramoops.
+Known since 2026-12-26: the log survives a reset that the SoC makes by itself. Still open for a key reset. Before build 4 only the first seconds of a run were in it, because `gts7xl-hw` sets the console level to 1.
 
 Save your work first: step 3 crashes the tablet on purpose.
 
-1. Let all messages through:
+1. Let all messages through. From build 4 on this is not needed (0187):
 
        sudo dmesg -n 8 
 

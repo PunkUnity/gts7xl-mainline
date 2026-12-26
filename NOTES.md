@@ -5,9 +5,88 @@ Open work is in TODO.md, longer pages are listed in docs/README.md.
 
 Patch numbers: entries before 2026-12-06 use the numbers of their day. The move to v7.4-rc5 (2d50e2e) renumbered `linux-patches/`: 0068-0075 are now one lower, 0077-0083 two lower, 0085-0102 three lower. 0076 (UFS lane clocks) and 0084 (drm fence) were dropped. An entry that needs it has a line with today's numbers.
 
+## 2026-12-26: Hestia: a normal package, and why it ran badly
+
+- `tools/hestia-setup.sh` makes a pacman package of Hestia's nightly build and puts it into a repo of its own, a folder on the tablet. Updates come with `pacman -Syu`. The old AppImages and their menu entries are gone.
+- KDE's menu kept the old name: its cache only looks at the date of the `applications` folders. Touching the folder and restarting plasmashell fixed it.
+- First Descendant was unplayable: the stream ran at 2800x1752@60 with 294 Mbit/s asked for. 34 ms per picture instead of 16.7, 3563 pictures dropped in 228 s, 37 per second shown. The number is exactly what Hestia uses for PyroWave, so it was left over from trying that codec.
+- **Each PC has settings of its own in Hestia, and they win over the main ones.** The main settings said 1080p all the time. They are behind the gear on the PC's page.
+- Hestia prefers the home network and falls back to Tailscale when the PC does not answer there. It has no switch against that.
+- X and Y were swapped with the 8BitDo Ultimate 2C over Bluetooth. The kernel's generic driver reports them by name, Hestia read them by position. Fix: Open-Pantheon/hestia pull request 234. Not a kernel matter: a swap in the kernel or in udev would break the emulators, which have it right.
+
+## 2026-12-26: a controller that is on before Android starts
+
+Android makes the file of an input device when the kernel reports it as new. For devices that are there already it asks through /sys, which is read-only in Waydroid, so a controller that was on before did not exist for Android. `tools/waydroid-controller.sh` adds a script to Waydroid's overlay that makes the missing files after Android's start, for game controllers only. Installed on the tablet, not confirmed there yet.
+
+## 2026-12-26: build 4: double tap with the screen off, and an audit of the whole kernel
+
+7.4.0-gts7xl-4 is build 3 plus 13 patches (185 in all, numbers up to 0187), five settings, and the small package `gts7xl-tapwake`. What was tested, and where, is at the end of this entry.
+
+**Build 3 on the tablet.** It runs since 2026-12-25. Measured on 2026-12-26 after 17 h 41 min:
+
+- Sleep works: 4 h 37 min, 33 min 37 s and 17 s, never stuck, Wi-Fi back every time after 6 s at most. No oops, no storage error, 0 times "Atomic commit failed: EBUSY" (0162 is right so far).
+- Awake it uses 671 mA on average over 1.9 h. Sleep was not measured.
+- Wakeup sources, times one stopped a sleep and events in all: power key 2 of 10, battery 1 of 5, RTC 0 of 33, direct charging 0 of 3. After every sleep PowerDevil lights the screen, except when the RTC or the network ended it.
+
+**Double tap on a dark screen, tablet awake.** Found with one test on the tablet: four rounds of double taps, the panel dark for 10 s each.
+
+- The controller in normal mode, panel dark: about 66 interrupts, 0 touches. Also after its register for the scan mode was read, and after its power was cycled.
+- The controller in Samsung's low power mode: 3 interrupts, and the double tap is reported. This is what stock Android does as soon as the panel is off. Our driver did it only for system sleep (0173).
+- 0175: the driver follows the panel (`drm_panel_follower`) and is in low power mode while the panel is off. 0176 names the panel in the device tree. A double tap is `KEY_WAKEUP`.
+- KWin ignores that key on purpose (`DpmsInputEventFilter`), so the key alone lights nothing. `gts7xl-tapwake`, a user service, reads it and asks PowerDevil with its D-Bus method `wakeup`. Plasma stays as KDE ships it. See [tapwake/README.md](tapwake/README.md).
+- On 2026-12-25 at 13:42 the tablet woke up with "double tap" and nobody had tapped. The controller did send the event. Why is not known. 0175 writes the 16 bytes of the event to the log, so the next one can be compared with a real one.
+
+**The other fixes, each from a cause found in the source.**
+
+- 0177: a red line about the WriteBooster at every runtime suspend of the storage (23 in a day). The Samsung chip does not have that attribute. It was never an error.
+- 0178: the pen digitizer had no sleep support at all. A pen docked during sleep was not noticed and not charged.
+- 0179: the cover's keyboard read from its bus before the bus was awake, over and over until it was.
+- 0180: a press of the power key right at the start of a sleep could lose its release, and the key stayed "down".
+- 0181: Power + Vol Up + Vol Down restarted without writing out the file systems. It does that first now, for 5 s at most.
+- 0182: a display-on command that failed once left the screen black until the next off and on, and a brightness set at that moment could get lost.
+- 0183 and 0184, from mainline: GPU protect range, display snapshot when memory is short.
+- 0185: "Failed to set mailbox cmd 2 (status 1)", four times after every sleep. ALSA powers up widgets of one type in the order of their register, so the amplifier's DSP was told to resume before the amplifier was on, and firmware 0.0.1 does not answer then. Not known: whether the speakers were silent because of it.
+- `RTC_HCTOSYS` off: logs began in 1970. The PMIC's clock counts from its own zero, the kernel copied that into the system clock, and `gts7xl-rtc-offset restore` put it right only later. The option is on by default and was not in our file.
+- gts7xl-sleep writes to the journal what ended a sleep: `journalctl -t gts7xl-sleep`.
+
+**The tablet resets while Metalstorm loads. Cause open.** Twice on 2026-12-26 in Waydroid, seconds after the game was started.
+
+- No panic, no oops, no line of a hang. ramoops works across such a reset: it held the first 8 s of the run that died. Later messages were missing because `gts7xl-hw` sets the console level to 1.
+- The power chip saw no undervoltage, no overheating and no watchdog of its own (PM8150, PON registers 0x8c0 to 0x8ca). The SoC asked for the reset itself.
+- The controller had been switched on just before, both times. It is what a player does before a game, so that says little.
+- 0186: Samsung's system keeps Linux away from 38 MB that were ordinary memory here: the start of XBL/AOP, the boot loader's debug and log areas, HDM, KASLR, TIMA, RKP and the hypervisor's heap. An access that the firmware does not allow can reset the SoC, and a big game uses every free page. That is a gap we can prove, not a proven cause: two writes of 8 GB filled the memory without a reset.
+- 0187: ramoops gets every kernel message, also with console level 1. The screen stays quiet.
+- `HARDLOCKUP_DETECTOR`, `ARM_SMMU_QCOM_DEBUG`, `WATCHDOG_SYSFS` and `WATCHDOG_PRETIMEOUT_GOV` are on. They name a stuck processor, a stuck memory unit of the GPU, and the last second before the hardware watchdog acts. All panic switches stay off.
+- Looked at and not changed: the GPU's memory vote (0133) is the same as Samsung's. The secure GPU firmware lies in ordinary memory (0005), but a wrong change there can end in a restart loop.
+
+**Explained, and harmless.**
+
+- taint 512 and "DSI PLL(0) lock failed" at every start are one thing. `disp_cc_mdss_pclk0_clk_src` has CLK_OPS_PARENT_ENABLE and no parent until the DSI PHY registers its PLL. The clock framework then starts that PLL to move the clock, before the PHY has power. That fails, the failure is ignored, and the PLL is switched off once too often (clk.c:1259 and 1118). Nothing uses the display clock at that time.
+- plasmashell ended with SIGABRT on 2026-12-25 at 14:40:39, inside Qt's event handling. Not a kernel fault, cause open.
+
+**Looked at and left out.**
+
+- Upstream ad98aa1f1184 (DSI PLL muxes) and a fix for taint 512: they belong together, one without the other can leave the panel dark, and there is nothing to gain today. Both come with 7.4.y or later.
+- Upstream da435413e6 (display clocks at start): the problem does not exist here. Upstream 7026f9d394 (DSI command buffer): right, but it touches every command to the panel for a small leak. It comes with 7.4.y.
+- A supply for the panel that only Samsung's kernel switches (TLMM 135): it would mean a cold start of the panel that has never been tried.
+- Three upstream patches for the PLL of the amplifiers: not the cause of the mailbox line.
+- Two interconnect providers (1700000 and 163d000) probably never reach sync_state, because the disabled crypto engine counts as a consumer that is still to come. Their votes from the bootloader may be part of the 164 mA in sleep. Not tried on the tablet, so not in this build. TODO.md, part 3.
+
+**Tested.**
+
+On a pretend tablet in QEMU, with this kernel and Arch Linux ARM:
+
+- Installed over build 3, installed a second time, started, and taken back to build 3 with `install-kernel.sh back`. No oops, taint 0.
+- A sudden reset with the console level at 1: afterwards `console-ramoops-0` held the kernel log to the end, also the two lines written just before the reset. On build 3 the tablet's log ended after its first 8 s.
+- Three pretend double taps gave three calls of PowerDevil's `wakeup`, with a stand-in for PowerDevil.
+- The hang detectors are on, and the panic switches of the kernel for hangs are 0.
+- The device tree: no two reserved areas overlap.
+
+Not tested, because only the tablet can show it: the start with the new memory map, everything about the touchscreen, the display, the pen, the cover, the GPU and the amplifiers, sleep, and if the resets with Metalstorm end. The way back is `sudo bash install-kernel.sh back`, or OrangeFox and `/data/boot/gts7xl/boot-prev.img`.
+
 ## 2026-12-25: build 3 put together: two display fixes, sleep, double tap to wake
 
-Nothing of 7.4.0-gts7xl-3 has run on the tablet. It was built, and installed and started on a pretend tablet in QEMU. It is build 2 plus 14 patches (172 in all, numbers up to 0174) and one setting. Still on v7.4: kernel.org has no v7.4.1 yet.
+(Runs on the tablet since the evening of this day, see 2026-12-26.) Nothing of 7.4.0-gts7xl-3 has run on the tablet. It was built, and installed and started on a pretend tablet in QEMU. It is build 2 plus 14 patches (172 in all, numbers up to 0174) and one setting. Still on v7.4: kernel.org has no v7.4.1 yet.
 
 - 0161 (upstream) and 0162 (ours): see "what the desktop audit found" below. Whether 0162 ends KWin's EBUSY lines has to be counted.
 - 0163, 0164, 0170: the PCIe port of the Wi-Fi. A resume without a link left the controller off but marked as on for the next sleep, and a config access to it can reset the SoC.

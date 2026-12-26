@@ -1,6 +1,6 @@
 # Tab S7+ port TODO
 
-Last updated 2026-12-25. Open work only, most important first. What works is in the status tables of `README.md`, what was found and when in `NOTES.md`. Stuck items that need outside help: [HELP.md](HELP.md).
+Last updated 2026-12-26. Open work only, most important first. What works is in the status tables of `README.md`, what was found and when in `NOTES.md`. Stuck items that need outside help: [HELP.md](HELP.md).
 
 > [!NOTE]
 > **Nothing here blocks daily use.** The tablet already boots, displays, charges, does Wi-Fi/BT/audio/pen/cameras and sleeps.
@@ -11,7 +11,9 @@ Last updated 2026-12-25. Open work only, most important first. What works is in 
 Steps for each: [docs/testing.md](docs/testing.md).
 
 - [ ] The picture froze on 2026-12-24 with the system alive. Next time run `tools/freeze-report.sh user@tablet now` on the PC before a restart
-- [ ] 7.4.0-gts7xl-3 is built and never ran on the tablet: the list "Build 3" there, display first, then sleep
+- [ ] 7.4.0-gts7xl-4: the short list "Build 4" there. Double tap on the dark screen first
+- [ ] The tablet resets while Metalstorm loads in Waydroid (twice, 2026-12-26), without a trace. Build 4 reserves Samsung's memory and keeps the log. If it happens again: `/var/lib/systemd/pstore` first, then the same game by touch with Bluetooth off. A test build without 0133 only after that
+- [ ] 7.4.0-gts7xl-3 runs, sleep included. Still open is the rest of the list "Build 3" there: 50 times screen off and on, a night on battery, a screen over USB-C
 - [ ] 7.4.0-gts7xl-2 runs. Still open is the list "Build 2" there: screens over USB-C, speakers, GPU memory vote, video decoder, cameras, keyboards at the password screen
 
 - [ ] Screen off and on 50 times (HZ=1000, 0167)
@@ -25,12 +27,13 @@ Steps for each: [docs/testing.md](docs/testing.md).
 
 - [ ] 0075 and 0166 cancel each other: drop both at the next move to a new release, 0167 stays
 - [ ] 0166 and 0167: what the tablet uses with the screen off and awake, 30 minutes on build 2 and on build 3 (docs/testing.md, "Build 3")
-- [ ] 0162: count KWin's "Atomic commit failed: EBUSY" over a day before and after. If lines are left, look at the same check for connectors before giving the race up. If it goes, offer the patch upstream
+- [ ] 0162: 0 times "Atomic commit failed: EBUSY" in the first 17 hours, 2 to 22 per start before. If it stays at 0 for a week, offer the patch upstream
 - [ ] 0161: take "drm/msm: Destroy the VM_BIND entity when its queue is closed" when it is in mainline
 - [ ] MGLRU: turn it on again when 7.4.y has the fix for its cgroup livelock (9104a488e4d1)
 - [ ] 0110-0128, 0135-0139, 0157, 0161, 0163-0165 and 0167-0169 leave with the 7.4.y or 7.5 that has them; drop 0102 and 0104 at 7.5
 - [ ] Look at 7.4.1 or 7.5-rc1: the UFS, SCSI, ext4, clk, remoteproc and power supply pulls were not in yet
-- [ ] taint 512 at every start: which display clock is turned off twice when the DSI PHY registers its PLL (clk.c:1259 and 1118)
+- [ ] taint 512 at every start: explained and harmless (NOTES.md, 2026-12-26). Ends with a fix of `disp_cc_mdss_pclk0_clk_src` together with upstream ad98aa1f1184, never with one of them alone
+- [ ] 0183 and 0184 leave with the 7.4.y or 7.5 that has them. 0175 to 0182 and 0185 are ours
 - [ ] GPU fence deadline boost (Perpetua 9e4938f392c4, 4ab495dc135d): only in a build of its own, after 0133 is measured
 - [ ] Leftover DSC blocks with the panel off, runtime PM of the DP aux bridge (554794285b00): after the first tests with a screen
 - [ ] Remove the unneeded link changes, then try sending the `msm` patch upstream
@@ -38,7 +41,11 @@ Steps for each: [docs/testing.md](docs/testing.md).
 
 ## 3. Sleep
 
-- [ ] Double tap to wake (0173): test it, then decide if it goes on by default. How much it uses in sleep is not measured
+- [ ] Double tap to wake (0173, 0175, `gts7xl-tapwake`) is on by default. How much it uses in sleep is not measured
+- [ ] Double tap that nobody made (2026-12-25, 13:42): compare the bytes in the log, `dmesg | grep "double tap"`, with those of a real one
+- [ ] Interconnect votes that may never go: `sudo dmesg | grep "pending due to"`. If 1700000.interconnect and 163d000.interconnect wait for the crypto engine, run `printf 1 | sudo tee /sys/bus/platform/devices/1700000.interconnect/state_synced` and the same for 163d000 (`echo` does not work, the kernel wants no line end), check Wi-Fi, SD card and sound, and measure a night. A restart undoes it
+- [ ] Direct charging (pca9468) holds a wakeup source while it charges, so KDE cannot finish its way into sleep. Needs a change in the driver and in the sleep hook together
+- [ ] The pen digitizer keeps its normal power mode in sleep
 - [ ] 0171, 0172, 0174: test the cover, touch after a wake, and a sleep that starts during direct charging
 
 `cxsd` is still 0. 164 mA on 2026-12-06 with all three DSPs asleep, stock 15-30 mA. Findings: [docs/suspend-drain.md](docs/suspend-drain.md).
@@ -73,6 +80,8 @@ Steps for each: [docs/testing.md](docs/testing.md).
 - [ ] PulseAudio crashes when bluetoothd stops (use after free in its Bluetooth module, still in upstream master): report it
 - [ ] Plasma's "simultaneous output" may hang the desktop: switch it on again with the speakers present and an SSH shell open
 - [ ] Two of four amps did not take PAUSE when a stream closed (`Failed to set mailbox cmd 1`): do they play again after logging out and in? 0134 should end the message
+- [ ] `Failed to set mailbox cmd 2` after a sleep: 0185 should end it. If not, keep the lines around it
+- [ ] 0019 writes the calibration to fixed addresses of the amplifier's DSP. Right for firmware 0.0.1 only: look the controls up by name before another firmware is used
 - [ ] `CAL_AMBIENT` reads back 0, stored value 29; unexplained
 - [ ] Root cause of the old distortion unknown. Now stock gain with the limiter in front, good by ear; S24 made audio barely audible, S16 kept
 - [ ] L5C mic rail is always on; tie it to capture
@@ -134,8 +143,8 @@ Steps for each: [docs/testing.md](docs/testing.md).
 
 - [ ] `su -c` fails on the tablet
 - [ ] `reboot-recovery` failed once; emergency combo is the reliable path
-- [ ] Check UFS `ufshcd_query_attr` errors and `DSI PLL lock failed` warning seen at boot during mic work
-- [ ] kwin "Atomic commit failed: EBUSY", 2-22 per boot, only during use (2026-11-04). Likely the race of 0162, see part 2
+- [ ] plasmashell ends with SIGABRT once in a while (2026-12-22, 23 and 25), inside Qt's event handling
+- [ ] The installer sets up sddm or gdm. Our own tablet uses plasma-login-manager: change `rootfs/arch-setup.sh` when Arch Linux ARM ships it for good
 - [ ] Green panel once with the HDMI hub attached at boot; not looked at since the clean handoff (0078)
 - [ ] Remove `.noswitch`
 - [ ] Remove or keep `gts7xl-early-log`, which writes the kernel log to `/var/lib/gts7xl/early`

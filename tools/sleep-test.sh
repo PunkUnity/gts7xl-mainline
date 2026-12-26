@@ -10,7 +10,7 @@
 #   sudo bash sleep-test.sh repeat n [s]   the same n times, stops at the first failure
 #   sudo bash sleep-test.sh wake        5. sleep for 5 min, to be woken by hand
 #   sudo bash sleep-test.sh system [s]  6. through systemd and the desktop, 180 s by default
-#   sudo bash sleep-test.sh doubletap on|off   double tap to wake (kernel patch 0173)
+#   sudo bash sleep-test.sh doubletap on|off   double tap to wake, until the next restart
 #   sudo bash sleep-test.sh restore     undo what a test that crashed has left behind
 #
 # Every test sets the clock's alarm before it sleeps, and refuses to start without one.

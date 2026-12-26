@@ -152,8 +152,11 @@ Press Power + Vol Up + Vol Down together, release all: reboots to recovery.
   - 0135-0137, 0140-0144: DisplayPort link and PHY
   - 0145-0156, 0158-0160: USB-C driver and hot plug
   - 0138, 0139, 0157: controllers, USB input devices, Bluetooth
-  - 0161-0162: display, for frames that KWin dropped and for programs that close. These and the ones below are in 7.4.0-gts7xl-3, which has not run on the tablet yet
-  - 0163-0174: system sleep, among them double tap to wake (0173, off by default)
+  - 0161-0162: display, for frames that KWin dropped and for programs that close. These and 0163-0174 are in 7.4.0-gts7xl-3, which runs on the tablet
+  - 0163-0174: system sleep, among them double tap to wake (0173)
+  - 0175-0176: double tap with the screen off. These and the ones below are in 7.4.0-gts7xl-4, which has not run on the tablet yet
+  - 0177-0185: storage log, pen and keyboard in sleep, power key, emergency restart, display on, GPU, speaker amplifiers after a sleep
+  - 0186-0187: Samsung's own memory areas, and a kernel log that survives a sudden reset
 - `config/linux.version`: that release, our build number, and the Rust tools the kernel is built with
 - `config/gts7xl_defconfig`: full kernel configuration
 - `config/gaming.config`: settings for games, controllers and other things people plug in, on top of it, not tied to this tablet
@@ -162,6 +165,7 @@ Press Power + Vol Up + Vol Down together, release all: reboots to recovery.
 - `docs/`: one page per part of the hardware, listed in [docs/README.md](docs/README.md)
 - `initramfs/init`: first code to run, picks the system or the installer
 - `kmod/`: panel register tool used for display research
+- `tapwake/`: the service that lights the screen after a double tap
 - `sensord/`: sensor DSP file service and client; accelerometer, light, gyroscope, magnetometer and compass
 - `gnss/`: GPS service around Broadcom's daemon
 - `fingerprint/`: work in progress on the fingerprint reader
