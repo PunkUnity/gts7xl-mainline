@@ -6,7 +6,8 @@
 # Linux comes from kernel.org at the commit in config/linux.version. On top go
 # linux-patches/, config/gts7xl_defconfig and config/gaming.config. The result is what
 # .github/workflows/build.yml makes: the pacman package linux-gts7xl with kernel, modules
-# and a boot image with rescue mode. Only the RAM installer is left out.
+# and a boot image with rescue mode. Only the RAM installer is left out. With it comes
+# the package gts7xl-tapwake from tapwake/, the service for double tap to wake.
 # The compilers are found on the PC or downloaded into the work folder: Arm's for C, and
 # for binder (Waydroid, DroidLoom) kernel.org's Rust and bindgen. Nothing is installed.
 # Without user@tablet it only builds. Downloads and compiled files stay in the work
@@ -26,6 +27,8 @@ exec 9> "$W/lock"; flock -n 9 || stop "this script is already running"
 
 KERNEL_TAG=; KERNEL_COMMIT=; BUILD=; RUST_NAME=; RUST_SHA=; BINDGEN_VERSION=; BINDGEN_SHA=
 . "$REPO/config/linux.version"
+# Raise it when something in tapwake/ changes, and BUILD too: a tablet that runs this kernel is left alone
+TAPWAKE_VERSION=1-1
 L=$W/linux; O=$L/build; I=$W/initramfs; M=$W/modroot; P=$W/package
 DTB=qcom/sm8250-samsung-gts7xlwifi.dtb
 # The compiler of the tablet's kernels so far, from Arm
@@ -206,12 +209,25 @@ python3 "$W/mkbootimg/mkbootimg.py" --header_version 1 --pagesize 2048 --base 0x
 	--kernel_offset 0x00008000 --ramdisk_offset 0x01000000 --tags_offset 0x00000100 \
 	--kernel "$W/kernel-dtb" --ramdisk "$W/rd" -o "$W/boot.img"
 python3 -I "$REPO/tools/module-repo.py" kernel "$M" "$P" "$W/boot.img" "$REPO/rootfs/linux-gts7xl.install" >> "$LOG" 2>&1
+# Double tap to wake needs a small program in the session. Not in the folder of the kernel's
+# packages: those are installed in one step, and this one must not hold the kernel up
+rm -rf "$W/tapwake"; mkdir -p "$W/tapwake" "$P/extra"
+"$GCC" -O2 -std=gnu17 -Wall -Wextra -Werror -D_GNU_SOURCE -o "$W/tapwake/gts7xl-tapwake" "$REPO/tapwake/gts7xl-tapwake.c" >> "$LOG" 2>&1 ||
+	{ tail -n 5 "$LOG"; stop "could not build gts7xl-tapwake"; }
+"${CROSS}strip" "$W/tapwake/gts7xl-tapwake"
+cp "$REPO"/tapwake/{gts7xl-tapwake.service,70-gts7xl-tapwake.rules,gts7xl-tapwake.install} "$REPO/LICENSE" "$W/tapwake/"
+python3 -I "$REPO/tools/module-repo.py" files "$W/tapwake" "$P/extra" gts7xl-tapwake "$TAPWAKE_VERSION" \
+	"Double tap lights the dark screen of the Galaxy Tab S7+ in Plasma" gts7xl-tapwake.install systemd \
+	usr/bin/gts7xl-tapwake=gts7xl-tapwake=755 \
+	usr/lib/systemd/user/gts7xl-tapwake.service=gts7xl-tapwake.service \
+	usr/lib/udev/rules.d/70-gts7xl-tapwake.rules=70-gts7xl-tapwake.rules \
+	usr/share/licenses/gts7xl-tapwake/LICENSE=LICENSE >> "$LOG" 2>&1
 
 say "6/6 Look at the result"
 python3 -I "$REPO/tools/check-boot-img.py" "$W/boot.img" "$K" "$O/arch/arm64/boot/dts/$DTB" "$O/usr/initramfs_data.cpio" || stop "the boot image is not right"
 # The sleep hook belongs to the sleep patches: install-kernel.sh puts it in place
 (cd "$P" && rm -f gts7xl.db && cp "$REPO"/tools/{install-kernel,sleep-test}.sh "$REPO/rootfs/overlay/usr/lib/systemd/system-sleep/gts7xl-sleep" . &&
-	sha256sum -- *.pkg.tar.gz install-kernel.sh sleep-test.sh gts7xl-sleep > SHA256SUMS)
+	sha256sum -- *.pkg.tar.gz extra/*.pkg.tar.gz install-kernel.sh sleep-test.sh gts7xl-sleep > SHA256SUMS)
 ok "$(cd "$P" && ls linux-gts7xl-*.pkg.tar.gz), $(du -h "$P"/linux-gts7xl-*.pkg.tar.gz | cut -f1)"
 [ -n "$T" ] || { printf '\nBUILD-PASSED\nThe packages are in %s\n' "$P"; exit 0; }
 

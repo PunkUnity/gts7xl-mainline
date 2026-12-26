@@ -40,7 +40,7 @@ repair() {
 			stop "pacman is busy. Close the software centre or wait for the update, then run this again"
 		rm -f /var/lib/pacman/db.lck; ok "removed the lock of a pacman that was cut off"
 	fi
-	for d in /var/lib/pacman/local/{linux-gts7xl,hid-apple,hid-magicmouse}-[0-9]*/; do
+	for d in /var/lib/pacman/local/{linux-gts7xl,hid-apple,hid-magicmouse,gts7xl-tapwake}-[0-9]*/; do
 		[ ! -d "$d" ] || { [ -s "$d/desc" ] && [ -s "$d/files" ]; } || { rm -rf "$d"; ok "removed the half entry $(basename "$d")"; }
 	done
 	restore "$old"
@@ -90,6 +90,21 @@ sleep_hook() { # what runs before and after system sleep. Not part of a package,
 	fi
 }
 
+tap_wake() { # double tap lights the dark screen: the kernel reports it, this small service asks Plasma for the picture
+	local p ver old=/etc/udev/rules.d/91-gts7xl-doubletap.rules
+	p=$(find "$D/extra" -maxdepth 1 -name 'gts7xl-tapwake-*.pkg.tar.gz' 2> /dev/null | head -n1); [ -f "$p" ] || return 0
+	ver=$(tar -xzOf "$p" .PKGINFO 2> /dev/null | sed -n 's/^pkgver = //p')
+	if [ "$(pacman -Q gts7xl-tapwake 2> /dev/null)" != "gts7xl-tapwake $ver" ]; then
+		pacman -U --noconfirm --overwrite '/usr/bin/gts7xl-tapwake,/usr/lib/systemd/user/gts7xl-tapwake.service,/usr/lib/udev/rules.d/70-gts7xl-tapwake.rules,/usr/share/licenses/gts7xl-tapwake/*' "$p" >> "$LOG" 2>&1 ||
+			{ tail -n 3 "$LOG"; echo "NOTE: gts7xl-tapwake could not be installed. The kernel does not need it, but double tap will not light the screen. To try again, on the tablet: sudo bash $D/install-kernel.sh install "; return 0; }
+	fi
+	# The rule of the first tests did what the package's rule does now
+	if [ -f "$old" ] && [ "$(grep -vc '^ACTION=="bind", SUBSYSTEM=="i2c", DRIVER=="fts5cu56a", ATTR{power/wakeup}="enabled"$' "$old")" = 0 ]; then
+		rm -f "$old"; udevadm control --reload 2> /dev/null
+	fi
+	ok "double tap to wake: gts7xl-tapwake $ver, switch $(read1 "$(echo /sys/bus/i2c/drivers/fts5cu56a/*/power/wakeup)")"
+}
+
 install_it() {
 	device; ok "Galaxy Tab S7+ Wi-Fi"
 	(cd "$D" && sha256sum --quiet -c SHA256SUMS) || stop "the copy is damaged, run the command on the PC again"
@@ -104,7 +119,7 @@ install_it() {
 
 	if [ "$(pacman -Q linux-gts7xl 2> /dev/null)" = "linux-gts7xl $ver" ] &&
 		same "$pkg" && holds "$img"; then
-		lock_kernel; sleep_hook
+		lock_kernel; sleep_hook; tap_wake
 		if [ "$old" = "$new" ]; then echo "This kernel is installed and running."
 		else echo "This kernel is already installed. Restart the tablet to use it."; fi
 		printf '\nINSTALL-PASSED\n'; return
@@ -120,8 +135,9 @@ install_it() {
 	[ "$free" -ge "$need" ] || stop "only $free MB are free, it needs $need MB"
 	ok "$free MB free"
 	lock_kernel
-	# Before the kernel: a lost connection ends this script, but not the service that writes the kernel
-	sleep_hook
+	: > "$LOG"
+	# Before the kernel: a closed terminal ends this script, but not the service that writes the kernel
+	sleep_hook; tap_wake
 	before=$(modules "$old")
 
 	set -- "$pkg" # packages with extra modules, if they are installed: they belong to one kernel
@@ -131,7 +147,6 @@ install_it() {
 	done
 	echo "installing. Do not turn the tablet off"
 	echo "If it should not start later: in the recovery, flash /data/boot/gts7xl/boot-prev.img to Boot"
-	: > "$LOG"
 	# pacman must not delete the modules of a kernel that can still start. The hook tidies up at the end
 	printf '%s\n' '[options]' 'NoUpgrade = usr/lib/modules/*' "NoUpgrade = !usr/lib/modules/$new/*" 'Include = /etc/pacman.conf' > /run/install-kernel.conf
 	was=$(sha256sum < "$PART"); tried=1; [ ! -e "$UNTRIED" ] || tried=
