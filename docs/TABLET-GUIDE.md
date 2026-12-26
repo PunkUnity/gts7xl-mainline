@@ -1114,17 +1114,17 @@ pacman-conf IgnorePkg
 
 You should see: the three names.
 
-**The speaker firmware (NoExtract).** The files usr/lib/firmware/cirrus/cs35l41-dsp1-spk-prot.* come from your own tablet and protect its speakers. The package linux-firmware brings general files with the same name. NoExtract keeps those out.
+**The speaker firmware (NoExtract and NoUpgrade).** The files usr/lib/firmware/cirrus/cs35l41-dsp1-spk-prot.* come from your own tablet and protect its speakers. The package linux-firmware brings general files with the same name. NoExtract keeps those out. NoUpgrade keeps yours: without it an update of linux-firmware-cirrus deletes the file, and the speakers fail after the next start.
 
 Look at it, on the tablet:
 
 ```
-pacman-conf NoExtract 
+pacman-conf NoExtract NoUpgrade 
 ```
 
-You should see: the line with cs35l41-dsp1-spk-prot. If it is missing, don't update before you put it back.
+You should see: the line with cs35l41-dsp1-spk-prot twice. If one is missing, don't update before you put it back.
 
-Both lines are in /etc/pacman.conf. If pacman says it saved a pacman.conf.pacnew, keep your own file.
+These lines are in /etc/pacman.conf. If pacman says it saved a pacman.conf.pacnew, keep your own file.
 
 ### 10.4 Other package sources
 
@@ -1203,11 +1203,21 @@ On the tablet:
 sudo pacman -Syu denial 
 ```
 
+Turn on touch mode, and the older way of drawing. Without the second, the home screen stayed empty on our tablet: only the wallpaper, and the apps flashed up while the settings slid in (0.7.12). On the tablet:
+
+```
+sudo sh -c 'f=/etc/denial/session.conf; touch $f; sed -i -e "/^DENIAL_SHELL_PROFILE=/d" -e "/^export DENIAL_NO_VULKAN=/d" $f; echo "DENIAL_SHELL_PROFILE=mobile" >> $f; echo "export DENIAL_NO_VULKAN=1" >> $f; grep DENIAL_ $f' 
+```
+
+You should see: the two lines.
+
 Then log out and choose Denial at the gear.
 
 Good to know:
 
-- Have a real keyboard at hand. Version 0.7.6 had no on-screen keyboard on our tablet, and a short press of Power locked the screen. Then you can't type the password. Newer versions say they have an on-screen keyboard. We haven't tested that.
+- 0.7.12 has an on-screen keyboard, also on the lock screen. It comes in two halves. For one piece, set `"osk": {"split": false}` in ~/.config/denial/settings.json. Denial reads the file again by itself.
+- In touch mode the screen goes off after 30 seconds and locks at once. In the same file, under "power": idleDpmsTimeoutSeconds is the time until the screen goes off, screenOffLockDelaySeconds the time from there until it locks.
+- Denial does not sleep by itself unless you set it.
 - Without a keyboard you get out by holding Volume Down and Power for 10 seconds, or over ssh.
 - Choose 60 Hz.
 

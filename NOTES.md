@@ -5,6 +5,33 @@ Open work is in TODO.md, longer pages are listed in docs/README.md.
 
 Patch numbers: entries before 2026-12-06 use the numbers of their day. The move to v7.4-rc5 (2d50e2e) renumbered `linux-patches/`: 0068-0075 are now one lower, 0077-0083 two lower, 0085-0102 three lower. 0076 (UFS lane clocks) and 0084 (drm fence) were dropped. An entry that needs it has a line with today's numbers.
 
+## 2026-12-26: build 5: the graphics lock-up, and the zap shader out of the kernel's memory
+
+7.4.0-gts7xl-5 is build 4 plus 0188 to 0191. It starts in the virtual machine, not yet run on the tablet: that machine has no Adreno, so 0188 and 0189 can only be tested there.
+
+**The screen stood still, the tablet answered over ssh.** Denial with Google's sign-in page in DroidLoom. The stacks of the blocked tasks show a circle:
+
+- The app's RenderThread imports a dma-buf. It holds `object_name_lock` and the buffer's resv lock, and waits for the fence of a VM_BIND job.
+- That job runs on the scheduler's workqueue and drops the last reference of an imported object. Freeing it needs the same resv lock.
+- Everybody else who wants a GPU buffer waits for `object_name_lock`, deniald too.
+- It ended when the app was killed: its wait can be interrupted.
+- 0114 most likely opened the door on 2026-12-23: since then the job's fence is on unmapped objects too. Not proven, there was no run without it. No fix in drm/msm (msm-fixes, msm-next) or Perpetua.
+- 0188: the job keeps its references, a workqueue of its own drops them. Wrong if the same stacks show up again with build 5.
+
+**The tablet resets with Metalstorm. Cause still open.** Five times now, among them twice while it loaded, once after 9 minutes of play, once in the menus with the GPU held at 441.6 MHz. No oops, no hang, no GPU fault, no heat, no lack of memory in the log. So it is not the GPU's speed.
+
+- Suspect 1: the zap shader. TrustZone owns its two pages after the load, but they were a dma_alloc'd buffer (seen at 0x11b548000) and stayed in the kernel's cacheable linear map. A speculative access there can reset the SoC. 0189 reserves them as no-map at boot. The log says "zap region at ..., reserved". The old way is still there for device trees without the region.
+- Suspect 2, not changed: Cortex-A77 r1p0 erratum 1508412 with write-combined GPU buffers.
+- Wrong about suspect 1 if it resets with "reserved" in the log.
+
+**From others:** 0190, UFS: a clock gating that backs out left the clocks marked as off. 0191, iris: wait for the NoC before power off. Not taken: Perpetua's fence deadline fix, its patch has no sign-off.
+
+**Setup, all found on the tablet:**
+
+- `NoExtract` alone is not enough for the speaker firmware. An update of linux-firmware-cirrus deleted the file. `NoUpgrade` for the same path keeps it.
+- KDE switched Bluetooth off at every start. bluedevil's `launchState=enable` in /etc/xdg/bluedevilglobalrc. Not confirmed after a restart yet.
+- Denial 0.7.12 in touch mode showed only the wallpaper. `export DENIAL_NO_VULKAN=1` in /etc/denial/session.conf fixed it. See TABLET-GUIDE 11.4.
+
 ## 2026-12-26: Hestia: a normal package, and why it ran badly
 
 - `tools/hestia-setup.sh` makes a pacman package of Hestia's nightly build and puts it into a repo of its own, a folder on the tablet. Updates come with `pacman -Syu`. The old AppImages and their menu entries are gone.
