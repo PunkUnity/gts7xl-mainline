@@ -1,0 +1,227 @@
+From cb334248357c17bef11140f3734f7d761bfbe4ec Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 22:39:01 +0000
+Subject: [PATCH 188/191] drm/msm: Don't free GEM objects from the VM_BIND
+ scheduler workqueue
+
+msm_vma_job_run() drops the object reference of every op it has executed.
+For an UNMAP op this can be the last one, and freeing an imported object
+takes the resv lock of its dma-buf. A thread that holds this lock can be
+waiting for the very job that is running:
+
+  RenderThread                          kworker msm-vm-bind
+  drm_gem_prime_fd_to_handle()          msm_vma_job_run()
+    mutex_lock(object_name_lock)          drm_gem_object_put()
+    dma_buf_map_attachment_unlocked()     msm_gem_free_object()
+      dma_resv_lock()                     drm_prime_gem_destroy()
+      dma_resv_wait_timeout(KERNEL)       dma_buf_unmap_attachment_unlocked()
+        waits for the job's fence           dma_resv_lock()  <- blocks
+
+RenderThread also holds object_name_lock, so every other user of the GPU
+soon blocks in drm_gem_handle_create(), the compositor included. Seen on
+a Galaxy Tab S7+ (SM8250, Adreno 650) with Android in a container.
+
+The wait on the job's fence is there since "drm/msm: Keep objects of
+queued VM_BIND unmaps busy" adds it to the unmapped objects as well.
+
+Keep the references of the ops until the job is freed, and drop them and
+those of the job from a workqueue of their own. The scheduler's workqueue
+is no place for it either: it is ordered, so a blocked free_job() would
+keep a later job of the same VM, and its fence, from completing.
+
+This also drops the references of ops that were never executed, which the
+error paths leaked.
+
+Fixes: 2e6a8a1fe2b2 ("drm/msm: Add VM_BIND ioctl")
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+---
+ drivers/gpu/drm/msm/msm_drv.c     |  8 ++++
+ drivers/gpu/drm/msm/msm_gem.h     |  2 +
+ drivers/gpu/drm/msm/msm_gem_vma.c | 75 ++++++++++++++++++++++---------
+ 3 files changed, 63 insertions(+), 22 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/msm_drv.c b/drivers/gpu/drm/msm/msm_drv.c
+index 3675df277..dce3f33e7 100644
+--- a/drivers/gpu/drm/msm/msm_drv.c
++++ b/drivers/gpu/drm/msm/msm_drv.c
+@@ -1203,10 +1203,17 @@ void msm_gpu_remove(struct platform_device *pdev,
+ 
+ static int __init msm_drm_register(void)
+ {
++	int ret;
++
+ 	if (!modeset)
+ 		return -EINVAL;
+ 
+ 	DBG("init");
++
++	ret = msm_gem_vma_init();
++	if (ret)
++		return ret;
++
+ 	msm_mdp_register();
+ 	msm_dpu_register();
+ 	msm_dsi_register();
+@@ -1230,6 +1237,7 @@ static void __exit msm_drm_unregister(void)
+ 	msm_dsi_unregister();
+ 	msm_mdp_unregister();
+ 	msm_dpu_unregister();
++	msm_gem_vma_fini();
+ }
+ 
+ module_init(msm_drm_register);
+diff --git a/drivers/gpu/drm/msm/msm_gem.h b/drivers/gpu/drm/msm/msm_gem.h
+index d8ec696d8..a7d5a74cf 100644
+--- a/drivers/gpu/drm/msm/msm_gem.h
++++ b/drivers/gpu/drm/msm/msm_gem.h
+@@ -161,6 +161,8 @@ msm_gem_vm_create(struct drm_device *drm, struct msm_mmu *mmu, const char *name,
+ 		  u64 va_start, u64 va_size, bool managed);
+ 
+ void msm_gem_vm_close(struct drm_gpuvm *gpuvm);
++int msm_gem_vma_init(void);
++void msm_gem_vma_fini(void);
+ void msm_gem_vm_unusable(struct drm_gpuvm *gpuvm);
+ 
+ struct msm_fence_context;
+diff --git a/drivers/gpu/drm/msm/msm_gem_vma.c b/drivers/gpu/drm/msm/msm_gem_vma.c
+index b31b0e4bb..7f79d6396 100644
+--- a/drivers/gpu/drm/msm/msm_gem_vma.c
++++ b/drivers/gpu/drm/msm/msm_gem_vma.c
+@@ -119,6 +119,8 @@ struct msm_vm_bind_job {
+ 	struct msm_mmu_prealloc prealloc;
+ 	/** @vm_ops: a list of struct msm_vm_op */
+ 	struct list_head vm_ops;
++	/** @release_work: drops the job's GEM object references */
++	struct work_struct release_work;
+ 	/** @bos_pinned: are the GEM objects being bound pinned? */
+ 	bool bos_pinned;
+ 	/** @nr_ops: the number of userspace requested ops */
+@@ -718,6 +720,7 @@ msm_vma_job_run(struct drm_sched_job *_job)
+ 	struct drm_device *dev = job->vm->drm;
+ 	struct msm_gem_vm *vm = to_msm_vm(job->vm);
+ 	struct drm_gem_object *obj;
++	struct msm_vm_op *op;
+ 	int ret = vm->unusable ? -EINVAL : 0;
+ 
+ 	vm_dbg("");
+@@ -725,16 +728,17 @@ msm_vma_job_run(struct drm_sched_job *_job)
+ 	mutex_lock(&vm->mmu_lock);
+ 	vm->mmu->prealloc = &job->prealloc;
+ 
+-	while (!list_empty(&job->vm_ops)) {
+-		struct msm_vm_op *op =
+-			list_first_entry(&job->vm_ops, struct msm_vm_op, node);
+-
++	/*
++	 * The ops keep their object references until the job is released, see
++	 * msm_vma_job_release_work().  Dropping the last one here could block
++	 * on a resv lock whose owner waits for this job's fence.
++	 */
++	list_for_each_entry(op, &job->vm_ops, node) {
+ 		switch (op->op) {
+ 		case MSM_VM_OP_MAP:
+ 			/*
+ 			 * On error, stop trying to map new things.. but we
+-			 * still want to process the unmaps (or in particular,
+-			 * the drm_gem_object_put()s)
++			 * still want to process the unmaps
+ 			 */
+ 			if (!ret)
+ 				ret = vm_map_op(vm, &op->map);
+@@ -743,9 +747,6 @@ msm_vma_job_run(struct drm_sched_job *_job)
+ 			vm_unmap_op(vm, &op->unmap);
+ 			break;
+ 		}
+-		drm_gem_object_put(op->obj);
+-		list_del(&op->node);
+-		kfree(op);
+ 	}
+ 
+ 	vm->mmu->prealloc = NULL;
+@@ -770,12 +771,52 @@ msm_vma_job_run(struct drm_sched_job *_job)
+ 	return NULL;
+ }
+ 
++static struct workqueue_struct *msm_vma_release_wq;
++
++/*
++ * Freeing an imported object takes the resv lock of its dma-buf.  The owner of
++ * that lock can be waiting for the fence of this job, or of a later job of the
++ * same VM, so this must not run on the scheduler's workqueue.
++ */
++static void
++msm_vma_job_release_work(struct work_struct *work)
++{
++	struct msm_vm_bind_job *job =
++		container_of(work, struct msm_vm_bind_job, release_work);
++	struct drm_gem_object *obj;
++	struct msm_vm_op *op, *tmp;
++
++	list_for_each_entry_safe(op, tmp, &job->vm_ops, node) {
++		drm_gem_object_put(op->obj);
++		list_del(&op->node);
++		kfree(op);
++	}
++
++	job_foreach_bo (obj, job)
++		drm_gem_object_put(obj);
++
++	kfree(job);
++}
++
++int __init
++msm_gem_vma_init(void)
++{
++	msm_vma_release_wq = alloc_workqueue("msm-vma-release", WQ_UNBOUND, 0);
++
++	return msm_vma_release_wq ? 0 : -ENOMEM;
++}
++
++void
++msm_gem_vma_fini(void)
++{
++	destroy_workqueue(msm_vma_release_wq);
++}
++
+ static void
+ msm_vma_job_free(struct drm_sched_job *_job)
+ {
+ 	struct msm_vm_bind_job *job = to_msm_vm_bind_job(_job);
+ 	struct msm_gem_vm *vm = to_msm_vm(job->vm);
+-	struct drm_gem_object *obj;
+ 
+ 	vm->mmu->funcs->prealloc_cleanup(vm->mmu, &job->prealloc);
+ 
+@@ -783,19 +824,8 @@ msm_vma_job_free(struct drm_sched_job *_job)
+ 
+ 	drm_sched_job_cleanup(_job);
+ 
+-	job_foreach_bo (obj, job)
+-		drm_gem_object_put(obj);
+-
+ 	dma_fence_put(job->fence);
+ 
+-	/* In error paths, we could have unexecuted ops: */
+-	while (!list_empty(&job->vm_ops)) {
+-		struct msm_vm_op *op =
+-			list_first_entry(&job->vm_ops, struct msm_vm_op, node);
+-		list_del(&op->node);
+-		kfree(op);
+-	}
+-
+ 	wake_up(&vm->prealloc_throttle.wait);
+ 
+ 	/*
+@@ -804,7 +834,8 @@ msm_vma_job_free(struct drm_sched_job *_job)
+ 	 */
+ 	msm_submitqueue_put(job->queue);
+ 
+-	kfree(job);
++	INIT_WORK(&job->release_work, msm_vma_job_release_work);
++	queue_work(msm_vma_release_wq, &job->release_work);
+ }
+ 
+ static const struct drm_sched_backend_ops msm_vm_bind_ops = {
+-- 
+2.43.0
+
