@@ -1,0 +1,560 @@
+From 4d8abcc81f57d7d4a19b5279af0d88c54362895d Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 18:23:05 +0000
+Subject: [PATCH] Input: fts5cu56a - double tap to wake while the panel is off
+
+With the panel off and the controller in its normal mode, the controller
+still raises its interrupt for a touch but puts no touch event into its
+FIFO: a tap on the dark screen is lost. On the Galaxy Tab S7+ that is
+about three interrupts for a tap and nothing to read. In its low power
+mode, which the stock system uses for this, the controller reports the
+double tap as a gesture.
+
+So follow the panel, where the device tree names one with a "panel"
+property: enter the low power mode when the panel is about to be
+disabled, and leave it when the panel is enabled again. While the system
+is awake the handler reads the gesture and reports KEY_WAKEUP on the
+"STM FTS Double Tap" device, for user space to light the screen. The tap
+also ends a suspend that is under way, because user space is frozen by
+then and would see the key only after the sleep. In system sleep nothing
+changes: the interrupt is parked, wakes the system, and the event is read
+after resume. The interrupt is a wakeup source only while suspended.
+
+The callbacks of the panel run under the lock of the panel, so they only
+note the new state and queue a work, which brings the controller into the
+mode that the state asks for. If the low power mode cannot be entered,
+the controller is power cycled and stays in its normal mode. Events that
+cannot be read in low power mode would keep the level interrupt asserted:
+the handler parks it and leaves the events, or a restart of the
+controller, to the work.
+
+As before, all of this needs the wakeup switch of the device, which is
+off by default. Without the property, or without the switch, nothing
+changes. The follower interface is part of DRM, so the driver must not be
+built in when DRM is a module.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+---
+ drivers/input/touchscreen/Kconfig     |   1 +
+ drivers/input/touchscreen/fts5cu56a.c | 345 ++++++++++++++++++++------
+ 2 files changed, 276 insertions(+), 70 deletions(-)
+
+diff --git a/drivers/input/touchscreen/Kconfig b/drivers/input/touchscreen/Kconfig
+index 258124891..2d0cca931 100644
+--- a/drivers/input/touchscreen/Kconfig
++++ b/drivers/input/touchscreen/Kconfig
+@@ -1243,6 +1243,7 @@ config TOUCHSCREEN_ST1232
+ config TOUCHSCREEN_FTS5CU56A
+ 	tristate "STM FTS touchscreen with Samsung TSP firmware"
+ 	depends on I2C
++	depends on DRM || !DRM
+ 	help
+ 	  Minimal driver for STM FTS5CU56A and FTS1BA90A touch controllers
+ 	  with Samsung TSP firmware.
+diff --git a/drivers/input/touchscreen/fts5cu56a.c b/drivers/input/touchscreen/fts5cu56a.c
+index 7c012acca..a5d2154ac 100644
+--- a/drivers/input/touchscreen/fts5cu56a.c
++++ b/drivers/input/touchscreen/fts5cu56a.c
+@@ -13,6 +13,10 @@
+  * the controller stays powered in system sleep in its low power mode, where it
+  * detects the double tap itself. The commands are those of Samsung's fts1ba90a
+  * driver. Off by default.
++ *
++ * With a "panel" property the driver follows that panel, as the stock system
++ * does: the low power mode begins when the picture goes off and ends when it
++ * comes back. Normal scanning does not report touches on a dark panel.
+  */
+ 
+ #include <linux/delay.h>
+@@ -22,12 +26,15 @@
+ #include <linux/input/touchscreen.h>
+ #include <linux/interrupt.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/pm_wakeup.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/timekeeping.h>
+ #include <linux/unaligned.h>
+ #include <linux/workqueue.h>
+ 
++#include <drm/drm_panel.h>
++
+ #define FTS_READ_DEVICE_ID	0x22
+ #define FTS_ID0			0x48
+ #define FTS_ID0_1BA90A		0x39
+@@ -73,6 +80,13 @@
+ 
+ #define FTS_MAX_COORD		4095	/* downstream stm,max_coords */
+ 
++/* Why the handler switched the interrupt off and left the events to the work */
++enum fts5_parked {
++	FTS_NOT_PARKED,
++	FTS_PARKED_ASLEEP,	/* it came during system sleep */
++	FTS_PARKED_FAILED,	/* the events could not be read */
++};
++
+ struct fts5_data {
+ 	struct i2c_client *client;
+ 	struct input_dev *input;
+@@ -82,8 +96,13 @@ struct fts5_data {
+ 	bool powered;
+ 	bool irq_on;		/* powered and somebody listens */
+ 	bool gesture;		/* in low power mode, or on the way out of it */
+-	bool irq_parked;	/* came in low power mode, for resume_work */
+-	struct work_struct resume_work;
++	u8 irq_parked;		/* enum fts5_parked */
++	bool asleep;		/* system sleep: the I2C bus may be down */
++	bool wake_armed;	/* the interrupt wakes the system */
++	bool panel_off;		/* told by the panel we follow */
++	bool following;
++	struct drm_panel_follower follower;
++	struct work_struct work;	/* brings the controller to the mode that fits */
+ };
+ 
+ static int fts5_write(struct fts5_data *ts, const u8 *buf, int len)
+@@ -155,8 +174,10 @@ static void fts5_report_event(struct fts5_data *ts, const u8 *ev)
+ 	unsigned int x, y;
+ 	u8 z, major, minor;
+ 
+-	if (id != FTS_EV_COORDINATE)
++	if (id != FTS_EV_COORDINATE) {
++		dev_dbg(&ts->client->dev, "event %*ph\n", 8, ev);
+ 		return;
++	}
+ 
+ 	tid = (ev[0] >> 2) & 0xf;
+ 	action = ev[0] >> 6;
+@@ -186,21 +207,76 @@ static void fts5_report_event(struct fts5_data *ts, const u8 *ev)
+ 	}
+ }
+ 
++/* Read one event. Returns 1, 0 if there is none, or an error. */
++static int fts5_next_event(struct fts5_data *ts, u8 *ev, bool *tapped)
++{
++	int ret = fts5_read(ts, FTS_READ_ONE_EVENT, ev, FTS_EVENT_SIZE);
++
++	if (ret)
++		return ret;
++	if (ev[0] == FTS_EV_DOUBLETAP && ev[1] == FTS_DOUBLETAP_WAKEUP) {
++		/* The bytes tell a tap that nobody made from a real one */
++		dev_info(&ts->client->dev, "double tap %*ph\n", FTS_EVENT_SIZE, ev);
++		*tapped = true;
++	}
++	return ev[0] != 0;
++}
++
++/*
++ * User space lights the screen. A suspend that is under way ends here, as for a
++ * tap in system sleep: user space is frozen by then and would get the key only
++ * after the sleep.
++ */
++static void fts5_report_tap(struct fts5_data *ts)
++{
++	pm_wakeup_dev_event(&ts->client->dev, 1000, true);
++	input_report_key(ts->wake_key, KEY_WAKEUP, 1);
++	input_sync(ts->wake_key);
++	input_report_key(ts->wake_key, KEY_WAKEUP, 0);
++	input_sync(ts->wake_key);
++}
++
++/* Low power mode while the system is awake: the only event of interest is the tap */
++static int fts5_gesture_events(struct fts5_data *ts)
++{
++	u8 ev[FTS_EVENT_SIZE];
++	bool tapped = false;
++	int i, ret = 0;
++
++	for (i = 0; i < FTS_FIFO_MAX; i++) {
++		ret = fts5_next_event(ts, ev, &tapped);
++		if (ret <= 0)
++			break;
++		dev_dbg(&ts->client->dev, "low power event %*ph\n", 8, ev);
++	}
++	if (tapped)
++		fts5_report_tap(ts);
++	return ret < 0 ? ret : 0;
++}
++
+ static irqreturn_t fts5_irq_handler(int irq, void *dev_id)
+ {
+ 	struct fts5_data *ts = dev_id;
+ 	u8 data[FTS_FIFO_MAX * FTS_EVENT_SIZE];
+ 	int left, i;
+ 
+-	/*
+-	 * The I2C controller may still be asleep, or may be going to: keep the
+-	 * line quiet and leave the events to resume_work. This also ends a
+-	 * suspend that is still under way.
+-	 */
+ 	if (READ_ONCE(ts->gesture)) {
+-		disable_irq_nosync(irq);
+-		WRITE_ONCE(ts->irq_parked, true);
+-		pm_wakeup_hard_event(&ts->client->dev);
++		/*
++		 * In system sleep the I2C controller may still be asleep, or
++		 * may be going to: keep the line quiet and leave the events to
++		 * the work. This also ends a suspend that is still under way.
++		 * Events that cannot be read would keep the line low: the work
++		 * reads them, or restarts the controller.
++		 */
++		if (READ_ONCE(ts->asleep)) {
++			disable_irq_nosync(irq);
++			WRITE_ONCE(ts->irq_parked, FTS_PARKED_ASLEEP);
++			pm_wakeup_hard_event(&ts->client->dev);
++		} else if (fts5_gesture_events(ts)) {
++			disable_irq_nosync(irq);
++			WRITE_ONCE(ts->irq_parked, FTS_PARKED_FAILED);
++			queue_work(system_dfl_wq, &ts->work);
++		}
+ 		return IRQ_HANDLED;
+ 	}
+ 
+@@ -320,18 +396,6 @@ static void fts5_power_off(struct fts5_data *ts)
+ 	fts5_release_all(ts);
+ }
+ 
+-/* Read one event. Returns 1, 0 if there is none, or an error. */
+-static int fts5_next_event(struct fts5_data *ts, u8 *ev, bool *tapped)
+-{
+-	int ret = fts5_read(ts, FTS_READ_ONE_EVENT, ev, FTS_EVENT_SIZE);
+-
+-	if (ret)
+-		return ret;
+-	if (ev[0] == FTS_EV_DOUBLETAP && ev[1] == FTS_DOUBLETAP_WAKEUP)
+-		*tapped = true;
+-	return ev[0] != 0;
+-}
+-
+ /*
+  * Empty the FIFO, which releases the interrupt line. Events can come late, so
+  * it only counts as empty when a second read a little later finds none either.
+@@ -403,17 +467,17 @@ static void fts5_gesture_end(struct fts5_data *ts)
+ 	ts->irq_on = false;
+ 	if (ts->irq_parked)
+ 		enable_irq(irq);
+-	ts->irq_parked = false;
++	ts->irq_parked = FTS_NOT_PARKED;
+ 	WRITE_ONCE(ts->gesture, false);
+ }
+ 
+-/* On an error the caller switches the controller off */
++/* Into low power mode. On an error the caller switches the controller off */
+ static int fts5_gesture_begin(struct fts5_data *ts)
+ {
+ 	static const u8 doubletap[] = { FTS_CMD_WAKEUP_GESTURE, FTS_GESTURE_DOUBLETAP };
+ 	static const u8 mode = FTS_SPONGE_MODE_DOUBLETAP;
+ 	int irq = ts->client->irq;
+-	bool tapped = false;	/* not of interest on the way into sleep */
++	bool tapped = false;	/* not of interest on the way in */
+ 	u8 utc[4];
+ 	int ret;
+ 
+@@ -436,10 +500,8 @@ static int fts5_gesture_begin(struct fts5_data *ts)
+ 		msleep(30);
+ 		ret = fts5_drain(ts, &tapped);
+ 	}
+-	if (!ret)
+-		ret = enable_irq_wake(irq);
+ 	if (ret) {
+-		dev_warn(&ts->client->dev, "no double tap in this sleep: %d\n", ret);
++		dev_warn(&ts->client->dev, "no double tap, low power mode failed: %d\n", ret);
+ 		return ret;
+ 	}
+ 
+@@ -450,10 +512,52 @@ static int fts5_gesture_begin(struct fts5_data *ts)
+ 	return 0;
+ }
+ 
+-/* Back to normal touch, and report a double tap */
+-static int fts5_gesture_finish(struct fts5_data *ts)
++/*
++ * For system sleep: the interrupt wakes the system, and the handler leaves the
++ * I2C bus alone. An event that is waiting already ends the suspend.
++ */
++static int fts5_gesture_arm(struct fts5_data *ts)
++{
++	int irq = ts->client->irq;
++	int ret = enable_irq_wake(irq);
++
++	if (ret)
++		return ret;
++	ts->wake_armed = true;
++	disable_irq(irq);
++	WRITE_ONCE(ts->asleep, true);
++	enable_irq(irq);
++	return 0;
++}
++
++/* Read what the handler left: it came in system sleep, or could not be read */
++static int fts5_gesture_collect(struct fts5_data *ts)
++{
++	int irq = ts->client->irq;
++	bool tapped = false;
++	int ret;
++
++	/* A handler that began before resume has parked the interrupt by now */
++	synchronize_irq(irq);
++	if (!ts->irq_parked)
++		return 0;
++	ret = fts5_drain(ts, &tapped);
++	if (tapped)
++		fts5_report_tap(ts);
++	if (ts->irq_parked == FTS_PARKED_ASLEEP)
++		dev_info(&ts->client->dev, "touch interrupt in sleep, %s\n",
++			 tapped ? "double tap" : "no double tap");
++	if (ret)
++		return ret;
++	WRITE_ONCE(ts->irq_parked, FTS_NOT_PARKED);
++	enable_irq(irq);
++	return 0;
++}
++
++/* Back to normal touch. A double tap that comes right now still counts */
++static int fts5_gesture_leave(struct fts5_data *ts)
+ {
+-	bool woke = ts->irq_parked, tapped = false;
++	bool tapped = false;
+ 	int ret;
+ 
+ 	fts5_gesture_end(ts);
+@@ -461,15 +565,8 @@ static int fts5_gesture_finish(struct fts5_data *ts)
+ 	ret = fts5_drain(ts, &tapped);
+ 	if (!ret)
+ 		ret = fts5_set_opmode(ts, FTS_OPMODE_NORMAL, &tapped);
+-	if (tapped) {
+-		input_report_key(ts->wake_key, KEY_WAKEUP, 1);
+-		input_sync(ts->wake_key);
+-		input_report_key(ts->wake_key, KEY_WAKEUP, 0);
+-		input_sync(ts->wake_key);
+-	}
+-	if (woke || tapped)
+-		dev_info(&ts->client->dev, "touch interrupt in sleep, %s\n",
+-			 tapped ? "double tap" : "no double tap");
++	if (tapped)
++		fts5_report_tap(ts);
+ 	return ret;
+ }
+ 
+@@ -498,9 +595,91 @@ static void fts5_stop(struct fts5_data *ts)
+ 	fts5_power_off(ts);
+ }
+ 
++/* Double tap is wanted now: the panel is dark and user space asked for it */
++static bool fts5_want_gesture(struct fts5_data *ts)
++{
++	return READ_ONCE(ts->panel_off) && ts->wake_key &&
++	       device_may_wakeup(&ts->client->dev);
++}
++
++/*
++ * Normal touch with a lit panel, low power mode with a dark one. Called with
++ * the mutex of the input device, after anything that may have changed that.
++ */
++static void fts5_sync(struct fts5_data *ts)
++{
++	struct device *dev = &ts->client->dev;
++	bool want = fts5_want_gesture(ts);
++	int ret;
++
++	if (ts->gesture) {
++		ret = fts5_gesture_collect(ts);
++		if (!ret && !want)
++			ret = fts5_gesture_leave(ts);
++		/* A controller that does not follow gets a real power cycle */
++		if (ret) {
++			dev_warn(dev, "stuck in low power mode, restarting\n");
++			fts5_stop(ts);
++		}
++	}
++	if (!input_device_enabled(ts->input))
++		return;
++	if (fts5_start(ts)) {
++		dev_err(dev, "start failed\n");
++		return;
++	}
++	if (want && !ts->gesture && fts5_gesture_begin(ts)) {
++		/* Normal mode in the dark then, as without double tap */
++		fts5_stop(ts);
++		if (fts5_start(ts))
++			dev_err(dev, "start failed\n");
++	}
++}
++
++static void fts5_work(struct work_struct *work)
++{
++	struct fts5_data *ts = container_of(work, struct fts5_data, work);
++
++	guard(mutex)(&ts->input->mutex);
++	/* Nobody talks to the controller in system sleep. Resume queues this again */
++	if (READ_ONCE(ts->asleep))
++		return;
++	fts5_sync(ts);
++}
++
++/* Called with a lock of the panel: only take note, the work does the rest */
++static int fts5_panel_enabled(struct drm_panel_follower *follower)
++{
++	struct fts5_data *ts = container_of(follower, struct fts5_data, follower);
++
++	WRITE_ONCE(ts->panel_off, false);
++	queue_work(system_dfl_wq, &ts->work);
++	return 0;
++}
++
++static int fts5_panel_disabling(struct drm_panel_follower *follower)
++{
++	struct fts5_data *ts = container_of(follower, struct fts5_data, follower);
++
++	WRITE_ONCE(ts->panel_off, true);
++	queue_work(system_dfl_wq, &ts->work);
++	return 0;
++}
++
++static const struct drm_panel_follower_funcs fts5_follower_funcs = {
++	.panel_enabled = fts5_panel_enabled,
++	.panel_disabling = fts5_panel_disabling,
++};
++
+ static int fts5_open(struct input_dev *input)
+ {
+-	return fts5_start(input_get_drvdata(input));
++	struct fts5_data *ts = input_get_drvdata(input);
++	int ret = fts5_start(ts);
++
++	/* Opened in the dark, for example when the cover opens: low power mode */
++	if (!ret && fts5_want_gesture(ts))
++		queue_work(system_dfl_wq, &ts->work);
++	return ret;
+ }
+ 
+ static void fts5_close(struct input_dev *input)
+@@ -512,43 +691,36 @@ static int fts5_suspend(struct device *dev)
+ {
+ 	struct fts5_data *ts = i2c_get_clientdata(to_i2c_client(dev));
+ 
+-	/* a resume still powering up finishes first */
+-	flush_work(&ts->resume_work);
++	/* a change of mode that is under way finishes first */
++	flush_work(&ts->work);
+ 	guard(mutex)(&ts->input->mutex);
+-	if (!input_device_enabled(ts->input))
+-		return 0;
+-	/* Not with a closed cover: the input device is inhibited then */
+-	if (ts->wake_key && device_may_wakeup(dev) && !fts5_gesture_begin(ts))
+-		return 0;
+-	fts5_stop(ts);
++	/*
++	 * Not with a closed cover: the input device is inhibited then. With a
++	 * dark panel the controller is in low power mode already.
++	 */
++	if (input_device_enabled(ts->input) &&
++	    !(ts->wake_key && device_may_wakeup(dev) &&
++	      (ts->gesture || !fts5_gesture_begin(ts)) && !fts5_gesture_arm(ts)))
++		fts5_stop(ts);
++	WRITE_ONCE(ts->asleep, true);
+ 	return 0;
+ }
+ 
+ /*
+- * Powering the controller up waits about 300 ms for its firmware: do it
+- * after resume instead of holding up every other device's resume.
++ * Powering the controller up waits about 300 ms for its firmware: the work
++ * does it after resume instead of holding up every other device's resume.
+  */
+-static void fts5_resume_work(struct work_struct *work)
+-{
+-	struct fts5_data *ts = container_of(work, struct fts5_data, resume_work);
+-
+-	guard(mutex)(&ts->input->mutex);
+-	/* A controller that does not come back gets a real power cycle */
+-	if (ts->gesture && fts5_gesture_finish(ts)) {
+-		dev_warn(&ts->client->dev, "stuck in low power mode, restarting\n");
+-		fts5_power_off(ts);
+-	}
+-	if (input_device_enabled(ts->input) && fts5_start(ts))
+-		dev_err(&ts->client->dev, "resume failed\n");
+-}
+-
+ static int fts5_resume(struct device *dev)
+ {
+ 	struct fts5_data *ts = i2c_get_clientdata(to_i2c_client(dev));
+ 
+-	if (ts->gesture)
++	if (ts->wake_armed) {
+ 		disable_irq_wake(ts->client->irq);
+-	queue_work(system_unbound_wq, &ts->resume_work);
++		ts->wake_armed = false;
++	}
++	/* The I2C bus is back: from here on the handler reads again */
++	WRITE_ONCE(ts->asleep, false);
++	queue_work(system_dfl_wq, &ts->work);
+ 	return 0;
+ }
+ 
+@@ -576,12 +748,25 @@ static int fts5_probe(struct i2c_client *client)
+ 	struct fts5_data *ts;
+ 	int ret;
+ 
++	/* A panel to follow that is not there yet: come back, before any power is on */
++	if (drm_is_panel_follower(&client->dev)) {
++		struct device_node *np = of_parse_phandle(client->dev.of_node, "panel", 0);
++		struct drm_panel *panel = of_drm_find_panel(np);
++
++		of_node_put(np);
++		if (PTR_ERR_OR_ZERO(panel) == -EPROBE_DEFER)
++			return -EPROBE_DEFER;
++		/* Only asked whether it is there: the follower takes its own */
++		if (!IS_ERR(panel))
++			drm_panel_put(panel);
++	}
++
+ 	ts = devm_kzalloc(&client->dev, sizeof(*ts), GFP_KERNEL);
+ 	if (!ts)
+ 		return -ENOMEM;
+ 
+ 	ts->client = client;
+-	INIT_WORK(&ts->resume_work, fts5_resume_work);
++	INIT_WORK(&ts->work, fts5_work);
+ 
+ 	ts->supplies[0].supply = "avdd";
+ 	ts->supplies[1].supply = "vdd";
+@@ -648,6 +833,22 @@ static int fts5_probe(struct i2c_client *client)
+ 	else
+ 		device_set_wakeup_capable(&client->dev, true);
+ 
++	/* Touch does not depend on this either: without it the panel counts as lit */
++	ts->follower.funcs = &fts5_follower_funcs;
++	if (drm_is_panel_follower(&client->dev)) {
++		/* A panel that is on says so from inside the call, a dark one is silent */
++		WRITE_ONCE(ts->panel_off, true);
++		ret = drm_panel_add_follower(&client->dev, &ts->follower);
++		if (ret) {
++			WRITE_ONCE(ts->panel_off, false);
++			dev_warn(&client->dev, "does not follow the panel: %d\n", ret);
++		} else {
++			ts->following = true;
++		}
++		/* The input device may be open already */
++		queue_work(system_dfl_wq, &ts->work);
++	}
++
+ 	return 0;
+ 
+ err_disable:
+@@ -659,8 +860,12 @@ static void fts5_remove(struct i2c_client *client)
+ {
+ 	struct fts5_data *ts = i2c_get_clientdata(client);
+ 
++	/* Its last calls can queue the work once more */
++	if (ts->following)
++		drm_panel_remove_follower(&ts->follower);
+ 	device_init_wakeup(&client->dev, false);
+-	cancel_work_sync(&ts->resume_work);
++	/* Disabled, not only cancelled: a last interrupt could queue it again */
++	disable_work_sync(&ts->work);
+ 	/* The input device goes after this; its close then finds the power off */
+ 	if (ts->powered) {
+ 		regulator_bulk_disable(ARRAY_SIZE(ts->supplies), ts->supplies);
+-- 
+2.43.0
+
