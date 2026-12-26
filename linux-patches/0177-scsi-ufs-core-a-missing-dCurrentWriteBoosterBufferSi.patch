@@ -1,0 +1,50 @@
+From e876e81fe051ff90960db854a27de42c1267a6cb Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 18:53:06 +0000
+Subject: [PATCH] scsi: ufs: core: a missing dCurrentWriteBoosterBufferSize is
+ no error
+
+ufshcd_wb_need_flush() reads dCurrentWriteBoosterBufferSize at runtime
+suspend when the WriteBooster buffer preserves user space. Not every
+device has that attribute: the Samsung KLUDG4UHDB-B2D1 (UFS 3.1) of the
+Galaxy Tab S7+ answers with "invalid IDN", and the log gets a red line
+each time:
+
+  ufshcd_wb_curr_buff_threshold_check: dCurWriteBoosterBufferSize read
+  failed -95
+
+The query code maps that answer to -EOPNOTSUPP, and nothing fails:
+without the attribute the device is not kept active for a flush, before
+and after this change.
+
+Say once that the attribute is missing, and keep the error message for
+real failures.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+---
+ drivers/ufs/core/ufshcd.c | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/ufs/core/ufshcd.c b/drivers/ufs/core/ufshcd.c
+index 561d5539e..cc3bc862b 100644
+--- a/drivers/ufs/core/ufshcd.c
++++ b/drivers/ufs/core/ufshcd.c
+@@ -6598,8 +6598,13 @@ static bool ufshcd_wb_curr_buff_threshold_check(struct ufs_hba *hba,
+ 					      QUERY_ATTR_IDN_CURR_WB_BUFF_SIZE,
+ 					      index, 0, &cur_buf);
+ 	if (ret) {
+-		dev_err(hba->dev, "%s: dCurWriteBoosterBufferSize read failed %d\n",
+-			__func__, ret);
++		/* Not an error: some devices do not implement this attribute */
++		if (ret == -EOPNOTSUPP)
++			dev_info_once(hba->dev,
++				      "dCurrentWriteBoosterBufferSize is not supported\n");
++		else
++			dev_err(hba->dev, "%s: dCurWriteBoosterBufferSize read failed %d\n",
++				__func__, ret);
+ 		return false;
+ 	}
+ 
+-- 
+2.43.0
+
