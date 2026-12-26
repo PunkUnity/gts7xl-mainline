@@ -183,6 +183,9 @@ after() {
 	echo "running kernel: $(uname -r), HZ $(c HZ)"
 	echo "kernel errors since start: oops $(read1 /sys/kernel/oops_count), taint $(read1 /proc/sys/kernel/tainted)"
 	dmesg | grep -E 'WARNING: |BUG: |Oops|Unable to handle' | head -n 5
+	echo "hangs since start: $(read1 /sys/kernel/hardlockup_count), hardware watchdog: $(read1 /sys/class/watchdog/watchdog0/state)"
+	r=$(find /sys/fs/pstore /var/lib/systemd/pstore -name 'console-ramoops*' -printf '%C@ %p\n' 2> /dev/null | sort -n | tail -n 1 | cut -d' ' -f2-)
+	if [ -n "$r" ]; then echo "end of the kernel log before this start:"; tail -n 4 "$r" | cut -c1-160 | sed 's/^/  /'; fi
 	grep -E '^(MemTotal|MemAvailable|CmaTotal|SwapTotal):' /proc/meminfo
 	for r in /sys/class/remoteproc/remoteproc*; do echo "chip $(read1 "$r/name"): $(read1 "$r/state")"; done
 	echo "sensors: $(timeout 20 gts7xl-sensord --list 2> /dev/null | tail -n1)"
