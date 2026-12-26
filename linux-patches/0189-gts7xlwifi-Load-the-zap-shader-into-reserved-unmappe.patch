@@ -1,0 +1,123 @@
+From e16bf81b255ee800b51ed304de5de8a68c4790f1 Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 22:39:01 +0000
+Subject: [PATCH 189/191] gts7xlwifi: Load the zap shader into reserved,
+ unmapped memory
+
+TrustZone resets the SoC when the zap shader is loaded into the fixed
+gpu_mem region, so r8q_zap_dyn loads it into a dma_alloc'd buffer. That
+buffer stays in the kernel's cacheable linear map after TrustZone has
+taken the memory over. An access to it, a speculative one included, can
+then reset the SoC without a word in the log.
+
+Let the kernel reserve two pages of ordinary RAM as no-map at boot and
+load the shader there. Keep the dma_alloc'd buffer as the fallback for
+device trees without such a region.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+---
+ .../dts/qcom/sm8250-samsung-gts7xlwifi.dts    | 13 +++++++++
+ drivers/gpu/drm/msm/adreno/adreno_gpu.c       | 27 ++++++++++++++++---
+ 2 files changed, 36 insertions(+), 4 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+index ecdd085f0..831b7a58c 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
++++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+@@ -189,6 +189,7 @@ &gpu {
+ };
+ 
+ &gpu_zap_shader {
++	memory-region = <&gpu_zap_mem>;
+ 	firmware-name = "qcom/sm8250/a650_zap.mbn";
+ };
+ 
+@@ -222,6 +223,18 @@ wifi@0 {
+ /* Memory that the stock system leaves to Samsung's boot loader and hypervisor */
+ / {
+ 	reserved-memory {
++		/*
++		 * TrustZone resets the SoC when the zap shader is loaded into
++		 * gpu_mem, but takes it anywhere in ordinary RAM.  It owns the
++		 * memory from then on, so the kernel must not keep it mapped.
++		 */
++		gpu_zap_mem: gpu-zap-region {
++			size = <0x0 0x2000>;
++			alignment = <0x0 0x1000>;
++			alloc-ranges = <0x1 0x10000000 0x0 0x10000000>;
++			no-map;
++		};
++
+ 		sec_debug_mem: memory@9f000000 {
+ 			reg = <0x0 0x9f000000 0x0 0x800000>;
+ 			no-map;
+diff --git a/drivers/gpu/drm/msm/adreno/adreno_gpu.c b/drivers/gpu/drm/msm/adreno/adreno_gpu.c
+index 25a7ce556..d0634d43f 100644
+--- a/drivers/gpu/drm/msm/adreno/adreno_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/adreno_gpu.c
+@@ -44,6 +44,7 @@ static int zap_shader_load_mdt(struct msm_gpu *gpu, const char *fwname,
+ 	const char *signed_fwname = NULL;
+ 	struct device_node *np;
+ 	struct resource r;
++	bool dyn = r8q_zap_dyn;
+ 	phys_addr_t mem_phys;
+ 	ssize_t mem_size;
+ 	void *mem_region = NULL;
+@@ -67,7 +68,22 @@ static int zap_shader_load_mdt(struct msm_gpu *gpu, const char *fwname,
+ 		return -EPROBE_DEFER;
+ 	}
+ 
+-	if (r8q_zap_dyn) {
++	/*
++	 * A region without a fixed address is ordinary RAM that the kernel has
++	 * reserved and unmapped.  Prefer it: a dma_alloc'd buffer stays in the
++	 * cacheable linear map after TrustZone has taken it over, and even a
++	 * speculative access to it can reset the SoC.
++	 */
++	if (dyn) {
++		struct device_node *mem __free(device_node) =
++			of_parse_phandle(np, "memory-region", 0);
++
++		if (mem && of_property_present(mem, "size") &&
++		    !of_reserved_mem_region_to_resource(np, 0, &r))
++			dyn = false;
++	}
++
++	if (dyn) {
+ 		mem_phys = 0;	/* allocated after we know mem_size */
+ 	} else {
+ 		ret = of_reserved_mem_region_to_resource(np, 0, &r);
+@@ -127,7 +143,7 @@ static int zap_shader_load_mdt(struct msm_gpu *gpu, const char *fwname,
+ 		goto out;
+ 	}
+ 
+-	if (r8q_zap_dyn) {
++	if (dyn) {
+ 		/* Uncached coherent buffer; dma_handle == PA here (proven: the
+ 		 * mdt_loader metadata buffer on this same dev reaches TZ). */
+ 		mem_region = dma_alloc_coherent(dev, PAGE_ALIGN(mem_size),
+@@ -179,6 +195,9 @@ static int zap_shader_load_mdt(struct msm_gpu *gpu, const char *fwname,
+ 	if (ret)
+ 		goto out;
+ 
++	DRM_DEV_INFO(dev, "zap region at %pa, %s\n", &mem_phys,
++		     dyn ? "still mapped" : "reserved");
++
+ 	/* Send the image to the secure world */
+ 	ret = qcom_pas_auth_and_reset(pasid);
+ 
+@@ -192,9 +211,9 @@ static int zap_shader_load_mdt(struct msm_gpu *gpu, const char *fwname,
+ 		DRM_DEV_ERROR(dev, "Unable to authorize the image\n");
+ 
+ out:
+-	/* r8q_zap_dyn: deliberately never freed — after a successful auth the
++	/* dyn: deliberately never freed — after a successful auth the
+ 	 * region is owned by the secure world (loaded once per boot anyway). */
+-	if (mem_region && !r8q_zap_dyn)
++	if (mem_region && !dyn)
+ 		memunmap(mem_region);
+ 
+ 	release_firmware(fw);
+-- 
+2.43.0
+
