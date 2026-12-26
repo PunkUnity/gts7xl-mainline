@@ -1,0 +1,86 @@
+From d8794be2771314c2e7b9e36e17ab3b7e69b1e36f Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 20:21:58 +0000
+Subject: [PATCH] arm64: dts: qcom: sm8250-samsung-gts7xlwifi: Reserve all of
+ Samsung's memory
+
+The stock system keeps Linux away from more memory than this device tree
+does. Missing are the start of the XBL/AOP region (0x80603000), the debug
+and log areas of the boot loader (0x9f000000, 0x9f800000), HDM, KASLR and
+TIMA (0x9fb00000, 0xa0001000, 0xb0100000), RKP (0xb0200000) and the heap
+of Samsung's hypervisor (0xb0400000). They were ordinary memory here, and
+an access that the firmware does not allow can reset the SoC.
+
+Take the ranges from the stock device tree and, for the hypervisor's heap,
+from the device tree of the running stock system. This costs 38 MB.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+---
+ .../dts/qcom/sm8250-samsung-gts7xlwifi.dts    | 44 +++++++++++++++++++
+ 1 file changed, 44 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+index 21864a03d..ecdd085f0 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
++++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+@@ -219,6 +219,46 @@ wifi@0 {
+ 	};
+ };
+ 
++/* Memory that the stock system leaves to Samsung's boot loader and hypervisor */
++/ {
++	reserved-memory {
++		sec_debug_mem: memory@9f000000 {
++			reg = <0x0 0x9f000000 0x0 0x800000>;
++			no-map;
++		};
++
++		ss_plog_mem: memory@9f800000 {
++			reg = <0x0 0x9f800000 0x0 0x200000>;
++			no-map;
++		};
++
++		hdm_mem: memory@9fb00000 {
++			reg = <0x0 0x9fb00000 0x0 0x1000>;
++			no-map;
++		};
++
++		kaslr_mem: memory@a0001000 {
++			reg = <0x0 0xa0001000 0x0 0x1000>;
++			no-map;
++		};
++
++		tima_mem: memory@b0100000 {
++			reg = <0x0 0xb0100000 0x0 0x100000>;
++			no-map;
++		};
++
++		rkp_mem: memory@b0200000 {
++			reg = <0x0 0xb0200000 0x0 0x200000>;
++			no-map;
++		};
++
++		uh_heap_mem: memory@b0400000 {
++			reg = <0x0 0xb0400000 0x0 0x1800000>;
++			no-map;
++		};
++	};
++};
++
+ /* Samsung moves these carveouts; values are from the stock device tree */
+ &removed_mem {
+ 	reg = <0x0 0x80b00000 0x0 0x7900000>;
+@@ -276,6 +316,10 @@ &cdsp_secure_heap {
+ 	reg = <0x0 0x90400000 0x0 0x600000>;
+ };
+ 
++&xbl_aop_mem {
++	reg = <0x0 0x80603000 0x0 0x25d000>;
++};
++
+ &adsp {
+ 	firmware-name = "qcom/sm8250/gts7xl/adsp.mbn";
+ 	status = "okay";
+-- 
+2.43.0
+
