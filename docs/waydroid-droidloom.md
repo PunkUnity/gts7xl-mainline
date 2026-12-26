@@ -6,9 +6,9 @@ Start with Waydroid. It runs on this tablet, plays straight into PulseAudio, and
 
 State on 2026-12-25, all on 7.4.0-gts7xl-2:
 
-- Waydroid 1.6.3 with LineageOS 20 works on the tablet, with touch and a controller. Touch with a controller needed the extra file of 2.5.
+- Waydroid 1.6.3 with LineageOS 20 works on the tablet, with touch and a controller. Touch with a controller needed the extra files of 2.5.
 - DroidLoom release 71 ran on the tablet. Its screen keyboard never opened in Plasma, see 3.7.
-- Waydroid is the official 1.6.3-1 plus the file of 2.5. Android starts, touch, screen keyboard, controller and touch together, Play Store and a 3D game (Asphalt Legends) work.
+- Waydroid is the official 1.6.3-1 plus the files of 2.5. Android starts, touch, screen keyboard, controller and touch together, Play Store and a 3D game (Asphalt Legends) work.
 - Our waydroid 1.6.3-1.1 was installed for a day and stopped Android from starting, see 2.5. Do not install it.
 - Our droidloom-runtime 0.1.0-73.1 is installed since 2026-12-24. Android was not started with it yet.
 - Not every step below was reported back one by one. Tested only in a virtual machine: removing Waydroid. Only read from source: most DroidLoom steps (release 70). No result on record: speed, sound, rotation, Play Store, long use with little memory.
@@ -141,20 +141,33 @@ waydroid prop set persist.waydroid.uevent true
 
 You should see: nothing.
 
-Stop Android, tap the icon, wait for its home screen, and only then switch the controller on. A Bluetooth keyboard then also types into Android when another window is in front.
+Waydroid 1.6.3 as Arch ships it has two faults with a controller. One command fixes both. On the tablet:
 
-If touch is dead after that: with 1.6.3 as Arch ships it, Android creates its input folder with the wrong owner when a controller is already connected at the start. Either switch the controller on only after Android's home screen is there, or use the fix:
+```
+sudo bash ~/gts7xl-tools/tools/waydroid-controller.sh 
+```
 
-- An init file in Waydroid's overlay folder that gives /dev/input the right owner. Proven on the tablet. The file is /var/lib/waydroid/overlay/system/etc/init/touch-with-controller.rc with two lines, `on post-fs` and `    mkdir /dev/input 0755 system system`.
+You should see: WAYDROID-CONTROLLER-DONE. It counts from the next start of Android. Stop Android (2.3), then start it again. A Bluetooth keyboard then also types into Android when another window is in front.
+
+What it does:
+
+- Touch was dead when a controller was connected at the start, because Android created its input folder with the wrong owner. An init file gives /dev/input the right owner. Proven on the tablet.
+- A controller that was on before Android started did not work until it was switched off and on. A script makes the missing files in /dev/input after Android's start, for game controllers only. Installed on the tablet, not confirmed there yet.
 - Do not create the folder earlier than that, for example from outside. Our waydroid 1.6.3-1.1 did, and Android hung with a black window: see NOTES.md, 2026-12-25.
 
-See if the file is there. It changes nothing. On the tablet:
+See if the files are there. It changes nothing. On the tablet:
 
 ```
 sudo find /var/lib/waydroid/overlay -type f 
 ```
 
-You should see: one line with a name that ends in .rc.
+You should see: two lines, one ends in .rc and one in controllers.sh.
+
+Take them out again, on the tablet:
+
+```
+sudo bash ~/gts7xl-tools/tools/waydroid-controller.sh remove 
+```
 
 Undo the controller setting, on the tablet:
 
@@ -164,7 +177,7 @@ waydroid prop set persist.waydroid.uevent false
 
 ### 2.6 Remove
 
-This deletes Android's apps and data, and the file of 2.5. Stop Android first (2.3).
+This deletes Android's apps and data, and the files of 2.5. Stop Android first (2.3).
 
 On the tablet:
 
