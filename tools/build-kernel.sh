@@ -65,7 +65,7 @@ if [ -n "$T" ]; then
 	trap 'ssh -o ControlPath="$W/ssh" -O exit "$T" 2> /dev/null || true' EXIT
 	tab "$T" 'tr "\0" "\n" < /proc/device-tree/compatible | grep -Fxq samsung,gts7xlwifi' ||
 		stop "cannot reach a Galaxy Tab S7+ at $T. Is the tablet on and connected?"
-	ok "it runs $(tab "$T" 'echo "$(uname -r), battery $(cat /sys/class/power_supply/*/capacity 2> /dev/null | head -n1) %"')"
+	ok "it runs $(tab "$T" 'echo "$(uname -r), battery $(for b in /sys/class/power_supply/*; do [ "$(cat $b/type 2> /dev/null)" = Battery ] && [ "$(cat $b/scope 2> /dev/null)" != Device ] && cat $b/capacity; done | head -n1) %"')"
 fi
 
 say "1/6 Compilers"
