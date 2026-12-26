@@ -1479,27 +1479,30 @@ The PC runs the game, the tablet shows it. The PC needs the host program Hermes,
 As your normal user, on the tablet:
 
 ```
-bash ~/gts7xl-tools/tools/hestia-setup.sh 
+sudo bash ~/gts7xl-tools/tools/hestia-setup.sh 
 ```
 
-You should see at the end: "HESTIA-DONE. Open Hestia RS from the app menu on the tablet."
+You should see at the end: "HESTIA-DONE. It is a normal package now". The app menu then has "Hestia".
 
-If the download stops, run it again. It goes on where it stopped. The same command also updates Hestia.
+It is a normal package after that. It updates with everything else, with `sudo pacman -Syu`. The newest version is fetched once a day. Settings and paired PCs stay.
 
 ### 15.2 First connection
 
-1. Open Hestia RS on the tablet.
-2. **Settings, Stream quality, Preset: choose Fast.** That is 1080p at 60 pictures per second. The tablet's own 2800x1752 is too much for its video chip: it needs about 22 ms per picture and has only 16.7.
+1. Open Hestia on the tablet.
+2. **Settings, Stream quality: Resolution 1920x1080, Bitrate Auto.** The tablet's own 2800x1752 is too much for its video chip: it needs 22 to 34 ms per picture and has only 16.7.
 3. Settings, Controller shortcuts, Open the stream menu: set Back and Start together. Otherwise you can't leave a stream with the controller.
-4. Choose your PC. If it isn't in the list, tap Add host and type its address.
+4. Choose your PC. If it isn't in the list, tap Add host and type its address in your home network, not the one from Tailscale.
 5. Hestia shows a PIN. On the PC, open https://localhost:47990 in the browser, choose PIN, and type it there. The browser warns about the certificate. For this address on your own PC that is expected.
+
+The menu in a stream: the round button at the top right of the picture. The screen keyboard is in that menu. There is no swipe from the side on Linux.
 
 ### 15.3 If it doesn't run well
 
 - "Connection refused": Hermes isn't running on the PC.
+- **Each PC has its own settings, and they win over the main ones.** Tap the PC, then the gear at the top. The title says "settings" with the PC's name. Set the resolution and the bitrate there too, then Save.
 - Look at the statistics in the stream. "V4L2 (hardware, GStreamer)" is right. "OpenH264 (software)" is too slow.
-- X and Y are swapped: that can happen with 8BitDo controllers. Change it in the game.
-- It stutters: the long freezes were fixed in Hestia in December, so update it (15.1). One more fix isn't in yet: Hestia still restarts the video chip after a hiccup. We have not proven that Fast is free of stutter.
+- Streaming through Tailscale is slow. Hestia prefers your home network, but it falls back to Tailscale when the PC doesn't answer there.
+- X and Y are swapped with an 8BitDo Ultimate over Bluetooth: a fault in Hestia. The fix is on its way (pull request 234). Update Hestia once it is in.
 
 To measure it, start a stream. While it runs, over ssh on the tablet:
 
