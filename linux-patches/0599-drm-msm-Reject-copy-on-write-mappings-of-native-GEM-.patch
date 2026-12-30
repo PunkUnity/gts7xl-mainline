@@ -1,0 +1,48 @@
+From 1579f505455ed4d72d53af3bd8ff8881bd5d3597 Mon Sep 17 00:00:00 2001
+From: Suyuan Wang <stevewong@hust.edu.cn>
+Date: Fri, 25 Dec 2026 04:22:23 +0000
+Subject: [PATCH 599/600] drm/msm: Reject copy-on-write mappings of native GEM
+ objects
+
+[ From https://patchwork.kernel.org/patch/15125536/, not merged yet ]
+
+msm_gem_object_mmap() sets VM_PFNMAP, and msm_gem_fault() inserts
+PFNs with vmf_insert_pfn(). However, the mmap callback does not
+reject copy-on-write mappings, which vmf_insert_pfn_prot() does not
+support with VM_PFNMAP:
+
+	BUG_ON((vma->vm_flags & VM_PFNMAP) && vma_is_cow_mapping(vma));
+
+So a page fault on a private mapping of a native GEM object can hit
+this BUG_ON().
+
+Reject copy-on-write mappings with -EINVAL before setting VM_PFNMAP,
+as drm_gem_shmem_mmap() does since commit 39bc27bd6880
+("drm/shmem-helper: Fix BUG_ON() on mmap(PROT_WRITE, MAP_PRIVATE)").
+Imported dma-bufs are not affected, as they are mapped by the
+exporter.
+
+Found with a static analysis tool and checked by hand.
+
+Fixes: 8246913a2e30 ("drm/msm: Switch to pfn mappings")
+Cc: stable@vger.kernel.org
+Reported-by: Kaixuan Li <kaixuan.li@ntu.edu.sg>
+Signed-off-by: Suyuan Wang <stevewong@hust.edu.cn>
+---
+ drivers/gpu/drm/msm/msm_gem.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/msm_gem.c b/drivers/gpu/drm/msm/msm_gem.c
+index 130ae27ee..6e69994e1 100644
+--- a/drivers/gpu/drm/msm/msm_gem.c
++++ b/drivers/gpu/drm/msm/msm_gem.c
+@@ -1167,6 +1167,9 @@ static int msm_gem_object_mmap(struct drm_gem_object *obj, struct vm_area_struct
+ 		return ret;
+ 	}
+ 
++	if (vma_is_cow_mapping(vma))
++		return -EINVAL;
++
+ 	vm_flags_set(vma, VM_PFNMAP | VM_DONTEXPAND | VM_DONTDUMP);
+ 	vma->vm_page_prot = msm_gem_pgprot(msm_obj, vma_get_page_prot(vma));
+ 

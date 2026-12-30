@@ -1,0 +1,42 @@
+From ca7553595afb3dd0fb5e6b522178b75ee6781f91 Mon Sep 17 00:00:00 2001
+From: Michael Auer <mick@yoxcu.de>
+Date: Mon, 23 Nov 2026 14:03:36 +0100
+Subject: [PATCH 565/600] Input: pm8941-pwrkey - report wakeup events
+
+[ Commit 53db6cbc9743195d34553b587bf825a8485194f4 in linux-next ]
+
+The power key (and resin, with "wakeup-source") is a wakeup source, but
+the driver never reports a wakeup event. Its wakeup_count in
+/sys/class/wakeup stays 0 even after it woke the system, so user space
+cannot tell a key press from other wakeups. PowerDevil, for example,
+uses the wakeup counts to decide whether to turn the display on after
+resume.
+
+Report a wakeup event from the interrupt handler, as other power key
+drivers do.
+
+Signed-off-by: Michael Auer <mick@yoxcu.de>
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Link: https://patch.msgid.link/20261123130336.1316006-1-mick@yoxcu.de
+Signed-off-by: Dmitry Torokhov <dmitry.torokhov@gmail.com>
+[ PunkUnity: adjusted context, the event is reported before our code that
+  keeps the wake press from user space ]
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+---
+ drivers/input/misc/pm8941-pwrkey.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/drivers/input/misc/pm8941-pwrkey.c b/drivers/input/misc/pm8941-pwrkey.c
+index 4491f49fa..9ba83a6e0 100644
+--- a/drivers/input/misc/pm8941-pwrkey.c
++++ b/drivers/input/misc/pm8941-pwrkey.c
+@@ -167,6 +167,9 @@ static irqreturn_t pm8941_pwrkey_irq(int irq, void *_data)
+ 	if (err)
+ 		return IRQ_HANDLED;
+ 
++	/* Let user space see that the key woke the system */
++	pm_wakeup_event(pwrkey->dev, 0);
++
+ 	sts &= pwrkey->data->status_bit;
+ 
+ 	/* The press that wakes the system must not reach userspace as a new press */

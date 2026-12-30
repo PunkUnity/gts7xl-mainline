@@ -1,0 +1,88 @@
+From 8836070d849b0f7d2dfd8ab0981037675de85d02 Mon Sep 17 00:00:00 2001
+From: Doctor Logix <doctor.logix@gmail.com>
+Date: Fri, 25 Dec 2026 20:48:34 +0100
+Subject: [PATCH 590/600] scsi: ufs: core: Mark the clocks on when gating backs
+ out
+
+ufshcd_gate_work() gives up when a command shows up just as it is about
+to turn the clocks off. It then returned with the state still
+REQ_CLKS_OFF, the clocks on and no gating work queued. The next
+ufshcd_hold() found nothing to cancel, took the clocks for off and ran
+the ungate work, which turned them on a second time.
+
+The controller clocks are guarded against that, the PHY is not: on
+ufs-qcom its power count went to 2 and never came back down. Nothing
+shows until the link has been off, as it is after every system suspend
+with spm_lvl 5. The host reset then clears the PHY's power-down control,
+phy_power_off() and phy_power_on() only move the count between 1 and 2,
+and the PHY stays powered down. Every retry does the same:
+
+  qcom-qmp-ufs-phy 1d80000.phy: phy initialization timed-out
+  ufshcd-qcom 1d84000.ufshc: Failed to calibrate PHY: -110
+  ufs_device_wlun 0:0:0:49488: ufshcd_wl_resume failed: -5
+
+A OnePlus 12R lost its storage this way after 31 good suspends, with
+power_count at 2.
+
+Set the state to CLKS_ON whenever the work leaves the clocks on. Check
+for commands under the gating lock, so the state cannot change between
+the check and the update. __ufshcd_release() nests the two locks in the
+same order.
+
+Fixes: 77d2fa54a945 ("scsi: ufs: qcom : Refactor phy_power_on/off calls")
+Signed-off-by: Doctor Logix <doctor.logix@gmail.com>
+---
+ drivers/ufs/core/ufshcd.c | 28 +++++++++++++++++-----------
+ 1 file changed, 17 insertions(+), 11 deletions(-)
+
+diff --git a/drivers/ufs/core/ufshcd.c b/drivers/ufs/core/ufshcd.c
+index cc3bc862b..55ae719d1 100644
+--- a/drivers/ufs/core/ufshcd.c
++++ b/drivers/ufs/core/ufshcd.c
+@@ -2066,6 +2066,7 @@ static void ufshcd_gate_work(struct work_struct *work)
+ {
+ 	struct ufs_hba *hba = container_of(work, struct ufs_hba,
+ 			clk_gating.gate_work.work);
++	bool keep_clks_on;
+ 	int ret;
+ 
+ 	scoped_guard(spinlock_irqsave, &hba->clk_gating.lock) {
+@@ -2075,22 +2076,27 @@ static void ufshcd_gate_work(struct work_struct *work)
+ 		 * skipping the gating work and exit after changing the clock
+ 		 * state to CLKS_ON.
+ 		 */
+-		if (hba->clk_gating.is_suspended ||
+-		    hba->clk_gating.state != REQ_CLKS_OFF) {
++		keep_clks_on = hba->clk_gating.is_suspended ||
++			       hba->clk_gating.state != REQ_CLKS_OFF ||
++			       hba->clk_gating.active_reqs;
++
++		if (!keep_clks_on) {
++			guard(spinlock)(&hba->host->host_lock);
++			keep_clks_on = ufshcd_is_ufs_dev_busy(hba) ||
++				hba->ufshcd_state != UFSHCD_STATE_OPERATIONAL;
++		}
++
++		/*
++		 * The clocks are still on, so say so. If the state stayed
++		 * REQ_CLKS_OFF, the next ufshcd_hold() would turn them on a
++		 * second time.
++		 */
++		if (keep_clks_on) {
+ 			hba->clk_gating.state = CLKS_ON;
+ 			trace_ufshcd_clk_gating(hba,
+ 						hba->clk_gating.state);
+ 			return;
+ 		}
+-
+-		if (hba->clk_gating.active_reqs)
+-			return;
+-	}
+-
+-	scoped_guard(spinlock_irqsave, &hba->host->host_lock) {
+-		if (ufshcd_is_ufs_dev_busy(hba) ||
+-		    hba->ufshcd_state != UFSHCD_STATE_OPERATIONAL)
+-			return;
+ 	}
+ 
+ 	/* put the link into hibern8 mode before turning off clocks */

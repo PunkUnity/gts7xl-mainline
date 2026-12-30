@@ -1,0 +1,72 @@
+From 60530fb172ac0d0caa9af93a2d72497b88879ddd Mon Sep 17 00:00:00 2001
+From: Luis Henriques <luis@igalia.com>
+Date: Thu, 26 Nov 2026 15:42:51 +0000
+Subject: [PATCH 597/600] fuse: fix async readahead check during congestion
+
+[ Upstream commit 7a44c4abe11069b63cc73c70f70ebf11a1df20ad ]
+
+When performing readahead, the page set being read is divided in two:
+
+  * A set of 'sync' pages, which filesystems will try to read, and
+  * A set of 'async' pages, which the filesystems may decide to skip.
+
+However, there's a chance that the initial readahead pageset is split into
+two or more requests to the filesystems if a page within that set is
+already cached (for example, if two different processes are doing
+concurrent reads on the same inode).
+
+When there are too many background requests during a readahead, FUSE may
+decide to stop sending reads if all the sync pages have been handled
+already (i.e. if we're sending requests for the async page set).
+
+However, the test to check if a page is already in the async set is not
+correct when the initial readahead has been split.  The problem is that in
+the second call into the filesystem the readahead_count() function returns
+the correct number of pages for the *this* request, but the ra->async_size
+will still refer to the *whole* (non-split) request.
+
+Fix the problem by using the current readahead request index position
+within the page set instead of the number of pages in the request.
+
+Fixes: 670d21c6e17f ("fuse: remove reliance on bdi congestion")
+Signed-off-by: Luis Henriques <luis@igalia.com>
+Signed-off-by: Miklos Szeredi <mszeredi@redhat.com>
+---
+ fs/fuse/file.c | 17 ++++++++++++++++-
+ 1 file changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/fs/fuse/file.c b/fs/fuse/file.c
+index c64b2a8b5..6f1a9edd9 100644
+--- a/fs/fuse/file.c
++++ b/fs/fuse/file.c
+@@ -947,6 +947,21 @@ struct fuse_fill_read_data {
+ 	unsigned int nr_bytes;
+ };
+ 
++/*
++ * This function checks whether the index is within the async part of the
++ * readahead window:
++ *
++ * |<---------- ra->size ---------->|
++ * ^             |<-- async_size -->|
++ * |
++ * ra->start
++ */
++static bool fuse_ra_is_async(const struct file_ra_state *ra, pgoff_t index)
++{
++	return ra->async_size && index < ra->start + ra->size &&
++		index >= ra->start + ra->size - ra->async_size;
++}
++
+ /* forward declarations */
+ static bool fuse_folios_need_send(struct fuse_conn *fc, loff_t pos,
+ 				  unsigned len, struct fuse_args_pages *ap,
+@@ -975,7 +990,7 @@ static int fuse_handle_readahead(struct folio *folio,
+ 	}
+ 	if (!ia) {
+ 		if (fuse_chan_num_background(fc->chan) >= fc->congestion_threshold &&
+-		    rac->ra->async_size >= readahead_count(rac))
++		    fuse_ra_is_async(rac->ra, readahead_index(rac)))
+ 			/*
+ 			 * Congested and only async pages left, so skip the
+ 			 * rest.

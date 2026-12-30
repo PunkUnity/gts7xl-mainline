@@ -1,0 +1,44 @@
+From 33e96e87fa2f85fffeb78cf2f9da972e15c84e08 Mon Sep 17 00:00:00 2001
+From: Tristan Madani <tristan@talencesecurity.com>
+Date: Wed, 7 Oct 2026 16:28:08 +0000
+Subject: [PATCH 596/600] HID: core: fix device cleanup on allocation failure
+
+[ Upstream commit 98c421f10f24d23af1779bcd47d6212174292a71 ]
+
+hid_allocate_device() calls hid_destroy_device() in its error path when
+hid_bpf_device_init() fails.  hid_destroy_device() invokes
+hid_bpf_destroy_device(), which calls synchronize_srcu() and
+cleanup_srcu_struct() on the SRCU structure.  However,
+hid_bpf_device_init() returns the result of init_srcu_struct(), so
+when it fails, init_srcu_struct() was called but did not succeed and
+its failure path rolled the SRCU internal pointers back to NULL.
+Dereferencing them causes a general protection fault.
+
+Use put_device() directly in the error path to release the device
+without invoking SRCU cleanup on the failed state.
+
+Fixes: 6cd735f0e57a ("HID: bpf: protect HID-BPF prog_list access by a SRCU")
+Cc: stable@vger.kernel.org
+Signed-off-by: Tristan Madani <tristan@talencesecurity.com>
+Signed-off-by: Jiri Kosina <jkosina@suse.com>
+---
+ drivers/hid/hid-core.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/hid/hid-core.c b/drivers/hid/hid-core.c
+index 4a47deb9d..cfb1968cf 100644
+--- a/drivers/hid/hid-core.c
++++ b/drivers/hid/hid-core.c
+@@ -3117,7 +3117,11 @@ struct hid_device *hid_allocate_device(void)
+ 	return hdev;
+ 
+ out_err:
+-	hid_destroy_device(hdev);
++	/* init_srcu_struct() was called but failed; the SRCU struct
++	 * is not usable.  Skip hid_destroy_device() which would call
++	 * cleanup_srcu_struct() on the failed state.
++	 */
++	put_device(&hdev->dev);
+ 	return ERR_PTR(ret);
+ }
+ EXPORT_SYMBOL_GPL(hid_allocate_device);

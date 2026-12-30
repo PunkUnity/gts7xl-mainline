@@ -1,0 +1,59 @@
+From 5e267f6831696573f9819e7c6a0d6dd8f0c21053 Mon Sep 17 00:00:00 2001
+From: Jiwoo Kim <arpe1618@gmail.com>
+Date: Wed, 16 Dec 2026 15:18:49 -0800
+Subject: [PATCH 598/600] drm/msm/gem: Reject VM_BIND of _NO_SHARE objects of
+ other VMs
+
+[ From https://patchwork.freedesktop.org/series/181721/, not merged yet ]
+
+A _NO_SHARE object shares the resv of the VM that it was created for,
+and must not be mapped into another VM. It cannot be exported as a
+dma-buf, but another file can still open it through a flink name. For
+VM_BIND, the only check is the GEM_WARN_ON() in msm_gem_vma_new(), when
+vm_bind_job_prepare() creates the VMA of the map. By then, the VMAs
+that the map replaces have already been removed from the VM and their
+unmaps queued on the job, so the ioctl fails with the pages of those
+VMAs still mapped, and frees the job without applying the unmaps or
+dropping the references to the unmapped objects. If the map was the
+first op, the VM also stays usable.
+
+Check this in vm_bind_job_lookup_ops(), along with the other checks of
+the handles, before anything is changed.
+
+The patch and its changelog were drafted with an AI coding assistant.
+The issue has not been reproduced, and the change has only been
+compile-tested.
+
+Fixes: 2e6a8a1fe2b2 ("drm/msm: Add VM_BIND ioctl")
+Cc: stable@vger.kernel.org
+Reported-by: Sashiko <sashiko-bot@kernel.org>
+Closes: https://lore.kernel.org/r/sashiko-outbox-264827@kernel.org
+Signed-off-by: Jiwoo Kim <arpe1618@gmail.com>
+Message-ID: <20261213123131.1149-4-arpe1618@gmail.com>
+Signed-off-by: Rob Clark <robin.clark@oss.qualcomm.com>
+---
+ drivers/gpu/drm/msm/msm_gem_vma.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/msm_gem_vma.c b/drivers/gpu/drm/msm/msm_gem_vma.c
+index 7f79d6396..b06d4add8 100644
+--- a/drivers/gpu/drm/msm/msm_gem_vma.c
++++ b/drivers/gpu/drm/msm/msm_gem_vma.c
+@@ -1170,6 +1170,17 @@ vm_bind_job_lookup_ops(struct msm_vm_bind_job *job, struct drm_msm_vm_bind *args
+ 				   op->range, op->obj_offset, obj->size);
+ 			goto out_unlock;
+ 		}
++
++		/*
++		 * Check this before anything is changed, see msm_gem_vma_new().
++		 * Another file can open a _NO_SHARE object through its flink
++		 * name.
++		 */
++		if ((to_msm_bo(obj)->flags & MSM_BO_NO_SHARE) &&
++		    obj->resv != drm_gpuvm_resv(job->vm)) {
++			ret = UERR(EINVAL, dev, "_NO_SHARE object of another VM at index %u\n", i);
++			goto out_unlock;
++		}
+ 	}
+ 
+ 	*nr_bos = cnt;
