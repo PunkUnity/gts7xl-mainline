@@ -20,6 +20,8 @@ sed -i 's/^CheckSpace/#CheckSpace/' "$A/etc/pacman.conf"
 grep -q '^DisableSandbox' "$A/etc/pacman.conf" || sed -i '/^\[options\]/a DisableSandbox' "$A/etc/pacman.conf"
 # linux-firmware ships a generic amp firmware at the same path as the tablet's own
 sed -i 's|^#\?NoExtract *=.*|NoExtract = usr/lib/firmware/cirrus/cs35l41-dsp1-spk-prot.*|' "$A/etc/pacman.conf"
+# NoExtract alone lets an update of the package delete the file
+sed -i -e '/^NoUpgrade *= *usr\/lib\/firmware\/cirrus/d' -e '/^NoExtract *= *usr\/lib\/firmware\/cirrus/a NoUpgrade = usr/lib/firmware/cirrus/cs35l41-dsp1-spk-prot.*' "$A/etc/pacman.conf"
 
 # The tablet's config must exist before services are enabled
 cp -a "$HERE/overlay/." "$A/"

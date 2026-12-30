@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+# game-performance COMMAND [ARGS...]: run a game with the Performance profile.
+# Like CachyOS's script of the same name, but it asks tuned-ppd, which has no
+# powerprofilesctl. The profile goes back by itself when the game ends.
+# Performance lets the back get 5 degrees warmer before clocks step down. That slows
+# charging, so on the charger the profile stays as it is.
+import glob, subprocess, sys
+
+NAME = "org.freedesktop.UPower.PowerProfiles"
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def main():
+    cmd = sys.argv[1:]
+    if not cmd:
+        print("usage: game-performance COMMAND [ARGS...]", file=sys.stderr)
+        return 2
+    plugged = any(read(p + "/type") in ("USB", "Mains") and read(p + "/online") not in ("", "0")
+                  for p in glob.glob("/sys/class/power_supply/*"))
+    bus = None  # the profile is held as long as this connection exists
+    if not plugged:
+        try:
+            import dbus
+            bus = dbus.SystemBus()
+            ppd = bus.get_object(NAME, "/" + NAME.replace(".", "/"))
+            dbus.Interface(ppd, NAME).HoldProfile("performance", "A game is running", "game-performance")
+        except Exception as e:
+            print("game-performance: running without the Performance profile: %s" % e, file=sys.stderr)
+    try:
+        return subprocess.call(cmd)
+    except OSError as e:
+        print("game-performance: %s" % e, file=sys.stderr)
+        return 127
+
+
+sys.exit(main())

@@ -17,7 +17,7 @@ pacman-key --init
 pacman-key --populate archlinuxarm
 pacman -Rdd --noconfirm linux-aarch64 || true
 DESKTOP=${DESKTOP:-gnome}
-BASE="networkmanager libadwaita wireless-regdb iw pulseaudio pulseaudio-alsa pulseaudio-bluetooth bluez bluez-utils alsa-utils mesa swh-plugins sudo psmisc python python-dbus python-cairo iio-sensor-proxy python-gobject gtk4 libcamera libcamera-tools gst-plugin-libcamera gst-plugin-gtk4 gst-plugins-base gst-plugins-good gst-python v4l-utils vulkan-icd-loader vulkan-freedreno vulkan-tools linux-firmware libgpiod geoclue libnotify tuned tuned-ppd btrfs-progs cryptsetup"
+BASE="networkmanager libadwaita wireless-regdb iw pulseaudio pulseaudio-alsa pulseaudio-bluetooth bluez bluez-utils alsa-utils mesa swh-plugins sudo psmisc python python-dbus python-cairo iio-sensor-proxy python-gobject gtk4 libcamera libcamera-tools gst-plugin-libcamera gst-plugin-gtk4 gst-plugins-base gst-plugins-good gst-python v4l-utils vulkan-icd-loader vulkan-freedreno vulkan-tools linux-firmware libgpiod geoclue libnotify tuned tuned-ppd btrfs-progs cryptsetup zram-generator"
 # Galaxy Companion's front ends (the package lists them as optional)
 KDE_COMPANION="pyside6 kirigami kirigami-addons"
 GNOME="python-markdown-it-py gdm gnome-shell gnome-session gnome-settings-daemon gnome-control-center gnome-console gnome-text-editor gnome-system-monitor nautilus gnome-keyring gvfs xdg-desktop-portal-gnome adwaita-fonts"
@@ -85,7 +85,7 @@ systemctl enable systemd-resolved
 systemctl enable NetworkManager "$DM" bluetooth systemd-timesyncd \
   gts7xl-firstboot gts7xl-hw gts7xl-bt-addr gts7xl-charge-control gts7xl-charge-log gts7xl-early-log gts7xl-webcam gts7xl-gnss gts7xl-power gts7xl-cover-touch gts7xl-rtc-offset gts7xl-rtc-offset-save.path gts7xl-fp-extract tuned tuned-ppd \
   $([ -e /etc/systemd/system/gts7xl-sensord-setup.service ] && echo gts7xl-sensord-setup)
-systemctl --global enable gts7xl-audio-sleep
+systemctl --global enable gts7xl-audio-sleep gts7xl-sound
 systemctl enable gts7xl-wifi-roam
 # USB Gadgets: built into the overlay by the kernel job (installer), not by the image job
 if [ -e /etc/systemd/system/gts7xl-gadgetd.service ]; then systemctl enable gts7xl-gadgetd

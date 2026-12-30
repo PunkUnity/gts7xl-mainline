@@ -159,6 +159,8 @@ sed -i 's/^CheckSpace/#CheckSpace/' $A/etc/pacman.conf
 sed -i 's/^#\?ParallelDownloads.*/ParallelDownloads = 12/' $A/etc/pacman.conf
 grep -q '^DisableSandbox' $A/etc/pacman.conf || sed -i '/^\[options\]/a DisableSandbox' $A/etc/pacman.conf
 sed -i 's|^#\?NoExtract *=.*|NoExtract = usr/lib/firmware/cirrus/cs35l41-dsp1-spk-prot.*|' $A/etc/pacman.conf
+# NoExtract alone lets an update of the package delete the file
+sed -i -e '/^NoUpgrade *= *usr\/lib\/firmware\/cirrus/d' -e '/^NoExtract *= *usr\/lib\/firmware\/cirrus/a NoUpgrade = usr/lib/firmware/cirrus/cs35l41-dsp1-spk-prot.*' $A/etc/pacman.conf
 rm -f $A/etc/resolv.conf; cp /etc/resolv.conf $A/etc/resolv.conf
 for d in proc sys dev; do mount --bind /$d $A/$d; done
 cp /gts7xl/arch-setup.sh $A/tmp/arch-setup.sh
