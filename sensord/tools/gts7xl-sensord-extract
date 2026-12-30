@@ -51,15 +51,11 @@ def firmware(fb, out):
 
 
 def vendor(fb, dest):
-    dev = fb.attach('vendor')
-    try:
-        with fb.Ro(dev, None, 'ro') as m:
-            src = m + '/etc/sensors'
-            if not os.path.isdir(src):
-                raise RuntimeError('vendor has no etc/sensors')
-            print('vendor: %d files' % tree(src, dest + '/vendor/etc/sensors'))
-    finally:
-        fb.run('losetup', '--detach', dev)
+    with fb.Part('vendor') as dev, fb.Ro(dev, None, 'ro') as m:
+        src = m + '/etc/sensors'
+        if not os.path.isdir(src):
+            raise RuntimeError('vendor has no etc/sensors')
+        print('vendor: %d files' % tree(src, dest + '/vendor/etc/sensors'))
 
 
 def persist(fb, dest, refresh):

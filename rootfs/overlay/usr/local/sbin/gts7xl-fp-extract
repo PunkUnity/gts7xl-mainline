@@ -10,7 +10,7 @@ gts7xl-fingerprint package (fp-hal, libQSEEComAPI.so for fplegacy, the property
 shim) and starts gts7xl-fplegacy + gts7xl-fpbridge. Nothing is redistributed.
 
 vendor and system come from $GALAXY_COMPANION_STOCK/{vendor,system}.img when
-Galaxy Companion downloaded them, else from super (attach() in gts7xl-firstboot),
+Galaxy Companion downloaded them, else from super (Part in gts7xl-firstboot),
 both read-only. --vendor/--system take already extracted trees instead.
 While gts7xl-fplegacy runs, a changed root is left in root.new and fp-setup
 switches to it at the next boot (--force: stop the services and switch now).
@@ -236,27 +236,28 @@ def load_firstboot():
 
 
 class Partition:
-    """vendor or system (stock image or super) on a read-only loop device, mounted read-only."""
+    """vendor or system (stock image or super), mounted read-only (see Part in gts7xl-firstboot)."""
     def __init__(self, fb, name):
         self.fb, self.name = fb, name
 
     def __enter__(self):
         try:
-            self.dev = self.fb.attach(self.name)
+            self.part = self.fb.Part(self.name)
+            dev = self.part.__enter__()
         except Exception as e:
             raise Missing('no %s partition: %s' % (self.name, e))
         try:
-            self.mount = self.fb.Ro(self.dev, None, 'ro')
+            self.mount = self.fb.Ro(dev, None, 'ro')
             return self.mount.__enter__()
         except Exception:
-            self.fb.run('losetup', '--detach', self.dev)
+            self.part.__exit__(None, None, None)
             raise
 
     def __exit__(self, *x):
         try:
             self.mount.__exit__(*x)
         finally:
-            self.fb.run('losetup', '--detach', self.dev)
+            self.part.__exit__(*x)
 
 
 def same_tree(a, b):

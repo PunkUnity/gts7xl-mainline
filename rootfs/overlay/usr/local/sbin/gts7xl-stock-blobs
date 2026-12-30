@@ -3,7 +3,7 @@
 # Run by Galaxy Companion after it downloaded Samsung's stock firmware
 # ($GALAXY_COMPANION_STOCK/vendor.img and system.img): rebuild what this port
 # takes from Samsung's Android binaries, now from those images. Each step reads
-# the stock images first and super otherwise (attach() in gts7xl-firstboot).
+# the stock images first and super otherwise (Part in gts7xl-firstboot).
 set -u
 export GALAXY_COMPANION_STOCK="${GALAXY_COMPANION_STOCK:-/var/lib/galaxy-companion/stock}"
 rc=0

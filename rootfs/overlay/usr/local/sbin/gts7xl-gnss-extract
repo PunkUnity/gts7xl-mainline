@@ -53,24 +53,25 @@ def needed(path):
 
 
 class Super:
-    """A logical partition (stock image or super) on a read-only loop device, mounted read-only."""
+    """A logical partition (stock image or super), mounted read-only (see Part in gts7xl-firstboot)."""
     def __init__(self, fb, name):
         self.fb, self.name = fb, name
 
     def __enter__(self):
-        self.dev = self.fb.attach(self.name)
+        self.part = self.fb.Part(self.name)
+        dev = self.part.__enter__()
         try:
-            self.mount = self.fb.Ro(self.dev, None, 'ro')
+            self.mount = self.fb.Ro(dev, None, 'ro')
             return self.mount.__enter__()
         except Exception:
-            self.fb.run('losetup', '--detach', self.dev)
+            self.part.__exit__(None, None, None)
             raise
 
     def __exit__(self, *x):
         try:
             self.mount.__exit__(*x)
         finally:
-            self.fb.run('losetup', '--detach', self.dev)
+            self.part.__exit__(*x)
 
 
 def copy(src, dst):
