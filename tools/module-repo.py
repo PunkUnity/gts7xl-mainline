@@ -4,6 +4,8 @@
 Usage: module-repo.py modules <modules_install root> <output dir>
        module-repo.py kernel <modules_install root> <output dir> <boot.img> <install hook>
        module-repo.py add <dir>/gts7xl.db <package.pkg.tar.gz>...
+       module-repo.py files <folder of the files> <output dir> <name> <version> <description>
+                            <install hook> <depends, comma separated> <path in package>=<file>[=<mode>]...
 Needs only Python, so it also runs on the CI machine, which has no pacman.
 """
 import gzip
@@ -59,12 +61,12 @@ def version_of(kernel):
     return f"{base}.{m[3]}-1" if m[3] else f"{base}-0"
 
 
-def make_pkg(out, name, version, desc, files, install, depends=(), backup=()):
+def make_pkg(out, name, version, desc, files, install, depends=(), backup=(), license="GPL-2.0-only"):
     """files: [(path inside the package, bytes, mode)]. Writes the package, returns its path."""
     size = sum(len(d) for _, d, _ in files)
     lines = [f"pkgname = {name}", f"pkgbase = {name}", f"pkgver = {version}", f"pkgdesc = {desc}",
              f"url = {URL}", f"builddate = {int(time.time())}", f"packager = {PACKAGER}",
-             f"size = {size}", f"arch = {ARCH}", "license = GPL-2.0-only"]
+             f"size = {size}", f"arch = {ARCH}", f"license = {license}"]
     lines += [f"depend = {d}" for d in depends]
     lines += [f"backup = {b}" for b in backup]
     pkg = os.path.join(out, f"{name}-{version}-{ARCH}.pkg.tar.gz")
@@ -116,7 +118,7 @@ def build_kernel(root, out, boot_img, hook):
     with open(boot_img, "rb") as f:
         files.append((f"usr/lib/gts7xl/boot/boot-{kernel}.img", f.read(), 0o644))
     with open(hook) as f:
-        install = f.read().replace("@KERNEL@", kernel)
+        install = f.read().replace("@KERNEL@", kernel).replace("@IMAGE@", hashlib.sha256(files[-1][1]).hexdigest())
     return make_pkg(out, "linux-gts7xl", version_of(kernel),
                     "Linux for the Galaxy Tab S7+ (SM-T970): kernel, modules and boot image", files, install)
 
@@ -158,6 +160,19 @@ def write_entries(out, entries):
             print("in db", key)
     with open(os.path.join(out, REPO + ".db"), "wb") as f:
         f.write(gzip.compress(raw.getvalue()))
+
+def build_files(root, out, name, version, desc, hook, depends, specs):
+    """A small package of programs and settings that belong to the kernel, like the
+    service for double tap to wake. The files are this repository's own: MIT"""
+    files = []
+    for spec in specs:
+        dest, src, mode = (spec.split("=") + ["644"])[:3]
+        with open(os.path.join(root, src), "rb") as f:
+            files.append((dest, f.read(), int(mode, 8)))
+    with open(os.path.join(root, hook)) as f:
+        install = f.read()
+    return make_pkg(out, name, version, desc, files, install,
+                    depends=[d for d in depends.split(",") if d], license="MIT")
 
 
 def write_db(out):
@@ -211,7 +226,8 @@ def main():
     """modules <modroot> <out>: move optional modules into packages
     kernel <modroot> <out> <boot.img> <hook>: package linux-gts7xl, then write the db
     add <gts7xl.db> <pkg.tar.gz>...: put packages built elsewhere into an existing db
-    meta <out> <version> <depends file>: gts7xl-device, which only depends on what the tablet needs"""
+    meta <out> <version> <depends file>: gts7xl-device, which only depends on what the tablet needs
+    files <folder> <out> <name> <version> <description> <hook> <depends> <dest>=<file>[=<mode>]..."""
     if sys.argv[1:2] == ["add"] and len(sys.argv) > 3:
         add_to_db(sys.argv[2], sys.argv[3:])
         return
@@ -234,6 +250,8 @@ def main():
         kernel_of(root)
         print("packaged", build_kernel(root, out, sys.argv[4], sys.argv[5]))
         write_db(out)
+    elif mode == "files" and len(sys.argv) > 9:
+        print("packaged", build_files(root, out, *sys.argv[4:9], sys.argv[9:]))
     else:
         sys.exit(main.__doc__)
 
