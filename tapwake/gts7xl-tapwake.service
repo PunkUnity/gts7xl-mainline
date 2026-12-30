@@ -1,0 +1,13 @@
+[Unit]
+Description=Double tap lights the screen
+PartOf=graphical-session.target
+After=plasma-kwin_wayland.service
+
+[Service]
+ExecStart=/usr/bin/gts7xl-tapwake watch
+Restart=on-failure
+RestartSec=2
+Slice=session.slice
+
+[Install]
+WantedBy=plasma-workspace.target

@@ -1,0 +1,33 @@
+# The service belongs to the one who is logged in, not to root
+_users() {
+	local dir uid
+	for dir in /run/user/*; do
+		uid=${dir##*/}
+		[ -S "$dir/systemd/private" ] && [ "$uid" -ge 1000 ] || continue
+		systemctl --user -M "$uid@" -q is-active plasma-workspace.target || continue
+		systemctl --user -M "$uid@" daemon-reload || continue
+		systemctl --user -M "$uid@" "$@" gts7xl-tapwake.service || true
+	done
+}
+# The rule for the switch and for who may read the double tap, now and not only after a restart
+_rules() {
+	udevadm control --reload 2> /dev/null && udevadm trigger -c change -s i2c -s input && udevadm settle -t 10
+	return 0
+}
+post_install() {
+	systemctl -q --global enable gts7xl-tapwake.service
+	_rules
+	_users restart
+}
+post_upgrade() {
+	_rules
+	_users restart
+}
+pre_remove() {
+	_users stop
+	systemctl -q --global disable gts7xl-tapwake.service
+}
+post_remove() {
+	udevadm control --reload 2> /dev/null
+	return 0
+}

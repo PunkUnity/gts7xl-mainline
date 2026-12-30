@@ -1,0 +1,9 @@
+# Double tap to wake on the Galaxy Tab S7+.
+#
+# The touch controller only looks for the double tap when this switch is on.
+# "add" is what a start of the system sends for a driver inside the kernel,
+# "bind" comes when the driver takes the device later.
+ACTION=="add|bind|change", SUBSYSTEM=="i2c", DRIVER=="fts5cu56a", ATTR{power/wakeup}="enabled"
+# The one who is logged in at the tablet may read the double tap. That device
+# has this one key, it is not the touchscreen.
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="STM FTS Double Tap", TAG+="uaccess"
