@@ -1,5 +1,7 @@
 # Galaxy Tab S7+ Wi-Fi (SM-T970, gts7xlwifi) mainline Linux
 
+> **This is a fork of [JeyKul's gts7-mainline](https://github.com/JeyKul/gts7-mainline).** JeyKul brought mainline Linux to this tablet, and everything on this page is JeyKul's work. The fork adds some kernel patches, Android apps through Waydroid and DroidLoom, game controllers and more on top: see [docs/FORK.md](docs/FORK.md). Problems with this fork belong here, not to JeyKul.
+
 Linux v7.4 (rc5) and Arch Linux ARM on the Snapdragon 865 Tab S7+, booted directly from the Samsung bootloader (v1 boot image, gzip kernel, appended DTB).
 
 The project is called **gts7-mainline** (formerly gts7xl-mainline) because more Galaxy Tab S7 models are planned; for now only the Tab S7+ Wi-Fi (SM-T970) is supported.
