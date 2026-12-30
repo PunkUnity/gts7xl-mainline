@@ -1,0 +1,74 @@
+From 8bf53258cd67d144cee6b9139ce4563ba83db1e2 Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 18:53:07 +0000
+Subject: [PATCH 581/600] Input: gts7xl-emergency - write out file systems
+ before the restart
+
+kernel_restart() does not sync. The key combination is used when user
+space is stuck, so nothing else has written the dirty pages either, and
+what was saved in the last seconds is lost.
+
+Sync first, from a work of its own, and wait for it for at most five
+seconds. A sync that hangs or takes long then only delays the restart,
+which stays the clean one it was: devices are shut down, and the
+fallback timer starts with the restart and still has its full time.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+---
+ drivers/input/misc/gts7xl-emergency.c | 24 ++++++++++++++++++++++++
+ 1 file changed, 24 insertions(+)
+
+diff --git a/drivers/input/misc/gts7xl-emergency.c b/drivers/input/misc/gts7xl-emergency.c
+index f549a4613..fa108526e 100644
+--- a/drivers/input/misc/gts7xl-emergency.c
++++ b/drivers/input/misc/gts7xl-emergency.c
+@@ -5,15 +5,18 @@
+  * seeing the volume keys held, which selects download mode.
+  */
+ 
++#include <linux/completion.h>
+ #include <linux/init.h>
+ #include <linux/input.h>
+ #include <linux/module.h>
+ #include <linux/printk.h>
+ #include <linux/reboot.h>
+ #include <linux/slab.h>
++#include <linux/suspend.h>
+ #include <linux/timer.h>
+ #include <linux/workqueue.h>
+ 
++#define EMERGENCY_SYNC_MS	5000
+ #define EMERGENCY_FALLBACK_MS	5000
+ 
+ static DEFINE_SPINLOCK(emergency_lock);
+@@ -28,9 +31,30 @@ static void emergency_fallback(struct timer_list *unused)
+ }
+ static DEFINE_TIMER(emergency_timer, emergency_fallback);
+ 
++static DECLARE_COMPLETION(emergency_synced);
++
++static void emergency_sync_fn(struct work_struct *work)
++{
++	ksys_sync_helper();
++	complete(&emergency_synced);
++}
++static DECLARE_WORK(emergency_sync_work, emergency_sync_fn);
++
+ static void emergency_work_fn(struct work_struct *work)
+ {
+ 	pr_emerg("gts7xl-emergency: rebooting to recovery\n");
++
++	/*
++	 * kernel_restart() does not write anything out, and user space, which
++	 * would, is often stuck when this is used. Sync from a work of its own
++	 * and wait a bounded time: a sync that hangs or takes long only delays
++	 * the same clean restart as before.
++	 */
++	queue_work(system_dfl_wq, &emergency_sync_work);
++	if (!wait_for_completion_timeout(&emergency_synced,
++					 msecs_to_jiffies(EMERGENCY_SYNC_MS)))
++		pr_emerg("gts7xl-emergency: sync not finished, restarting anyway\n");
++
+ 	mod_timer(&emergency_timer, jiffies + msecs_to_jiffies(EMERGENCY_FALLBACK_MS));
+ 	kernel_restart("recovery");
+ }

@@ -1,0 +1,71 @@
+From 5ed8953b9fcca6ee8ded1c9c402d6640018c6432 Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 18:53:07 +0000
+Subject: [PATCH 580/600] Input: pm8941-pwrkey - report the release of a press
+ that was reported
+
+Every event that arrives while the system is suspended, or in the first
+second after resume, is held back so that the press that woke the system
+does not reach user space. That also holds back the release of a press
+user space has already seen: the key goes down after the input core has
+let go of all keys for the suspend, but before this driver is suspended,
+and comes up again after that. The key then stays down for the input
+core, which filters the next press as "no change", and user space sees
+one endless long press.
+
+Remember whether user space has seen the key go down, and do not hold
+back the release of such a press. Everything else stays as it was: a
+press while waking is held back, and so is a release that user space has
+no press for.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+---
+ drivers/input/misc/pm8941-pwrkey.c | 14 +++++++++++---
+ 1 file changed, 11 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/input/misc/pm8941-pwrkey.c b/drivers/input/misc/pm8941-pwrkey.c
+index 9ba83a6e0..88f4765e1 100644
+--- a/drivers/input/misc/pm8941-pwrkey.c
++++ b/drivers/input/misc/pm8941-pwrkey.c
+@@ -83,6 +83,7 @@ struct pm8941_pwrkey {
+ 	bool suspended;
+ 	ktime_t wake_ignore_end_time;
+ 	bool last_status;
++	bool reported;
+ 	const struct pm8941_data *data;
+ };
+ 
+@@ -152,6 +153,7 @@ static irqreturn_t pm8941_pwrkey_irq(int irq, void *_data)
+ {
+ 	struct pm8941_pwrkey *pwrkey = _data;
+ 	unsigned int sts;
++	bool waking;
+ 	int err;
+ 
+ 	if (pwrkey->sw_debounce_time_us) {
+@@ -172,9 +174,14 @@ static irqreturn_t pm8941_pwrkey_irq(int irq, void *_data)
+ 
+ 	sts &= pwrkey->data->status_bit;
+ 
+-	/* The press that wakes the system must not reach userspace as a new press */
+-	if (READ_ONCE(pwrkey->suspended) ||
+-	    ktime_before(ktime_get(), pwrkey->wake_ignore_end_time)) {
++	/*
++	 * The press that wakes the system must not reach userspace as a new
++	 * press, and its release is held back with it. The release of a press
++	 * that userspace has seen is reported, or the key stays down.
++	 */
++	waking = READ_ONCE(pwrkey->suspended) ||
++		 ktime_before(ktime_get(), pwrkey->wake_ignore_end_time);
++	if (waking && (sts || !pwrkey->reported)) {
+ 		pwrkey->last_status = sts;
+ 		return IRQ_HANDLED;
+ 	}
+@@ -195,6 +202,7 @@ static irqreturn_t pm8941_pwrkey_irq(int irq, void *_data)
+ 
+ 	input_report_key(pwrkey->input, pwrkey->code, sts);
+ 	input_sync(pwrkey->input);
++	pwrkey->reported = sts;
+ 
+ 	return IRQ_HANDLED;
+ }

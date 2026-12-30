@@ -1,0 +1,142 @@
+From 10a7ba89e257d72a7f2376ca8d1abec86acd7823 Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 18:53:09 +0000
+Subject: [PATCH 585/600] ASoC: cs35l41: resume old firmware once the amp is
+ enabled
+
+"Global enable must happen before CSPL_MBOX_CMD_RESUME command is sent"
+(commit 5e02fb590e83), but DAPM sorts widgets of one type by register, so
+"DSP1" (SND_SOC_NOPM) is powered up, and RESUME sent, before "Main AMP"
+(PWR_CTRL2) enables the amp. The firmware of the Galaxy Tab S7+ (v0.0.1,
+January 2020) does not answer in standby. Whenever the speaker stream
+starts again with the DSP running, which is after every system sleep,
+all four amps log
+
+  cs35l41 11-0043: Failed to set mailbox cmd 2 (status 1)
+
+Status 1 is "paused". Samsung's driver sends RESUME after GLOBAL_EN and
+PAUSE before clearing it.
+
+For firmware up to CS35L41_FIRMWARE_OLD_VERSION, when the amp is still in
+standby, leave RESUME in the mailbox as before, but do not wait for an
+answer. Send it again and check the answer from the Main AMP's POST_PMU
+event. Newer firmware and the first start of the DSP are not touched.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+---
+ include/sound/cs35l41.h        |  2 ++
+ sound/soc/codecs/cs35l41-lib.c |  1 -
+ sound/soc/codecs/cs35l41.c     | 37 +++++++++++++++++++++++++++++++++-
+ sound/soc/codecs/cs35l41.h     |  2 ++
+ 4 files changed, 40 insertions(+), 2 deletions(-)
+
+diff --git a/include/sound/cs35l41.h b/include/sound/cs35l41.h
+index b6b338c55..908c71432 100644
+--- a/include/sound/cs35l41.h
++++ b/include/sound/cs35l41.h
+@@ -832,6 +832,8 @@ struct cs35l41_otp_map_element_t {
+ 	u32 word_offset;
+ };
+ 
++#define CS35L41_FIRMWARE_OLD_VERSION	0x001C00 /* v0.28.0 */
++
+ enum cs35l41_cspl_mbox_status {
+ 	CSPL_MBOX_STS_ERROR = U32_MAX,
+ 	CSPL_MBOX_STS_ERROR2 = 0x00ffffff, // firmware not always sign-extending 24-bit value
+diff --git a/sound/soc/codecs/cs35l41-lib.c b/sound/soc/codecs/cs35l41-lib.c
+index 9e6bed22f..ffe5ccd4f 100644
+--- a/sound/soc/codecs/cs35l41-lib.c
++++ b/sound/soc/codecs/cs35l41-lib.c
+@@ -16,7 +16,6 @@
+ 
+ #include <sound/cs35l41.h>
+ 
+-#define CS35L41_FIRMWARE_OLD_VERSION 0x001C00 /* v0.28.0 */
+ #define CS35L41_GLOBAL_BOOT_DONE_TIMEOUT_US 100000
+ #define CS35L41_GLOBAL_BOOT_DONE_SLEEP_US 2000
+ 
+diff --git a/sound/soc/codecs/cs35l41.c b/sound/soc/codecs/cs35l41.c
+index 9a278fe6b..0b3a886e3 100644
+--- a/sound/soc/codecs/cs35l41.c
++++ b/sound/soc/codecs/cs35l41.c
+@@ -247,6 +247,25 @@ static void cs35l41_apply_calibration(struct cs35l41_private *cs35l41)
+ 	release_firmware(fw);
+ }
+ 
++/*
++ * Old firmware does not answer the mailbox while the amp is in standby (seen
++ * with v0.0.1, whose vendor driver sends commands only to an enabled amp).
++ * DAPM powers "DSP1" up before "Main AMP", so there the command is left in
++ * the mailbox and sent again, and its answer checked, once the amp is up.
++ */
++static bool cs35l41_dsp_resume_needs_amp(struct cs35l41_private *cs35l41)
++{
++	unsigned int pwr_ctrl1;
++
++	if (cs35l41->dsp.cs_dsp.fw_id_version > CS35L41_FIRMWARE_OLD_VERSION)
++		return false;
++
++	if (regmap_read(cs35l41->regmap, CS35L41_PWR_CTRL1, &pwr_ctrl1))
++		return false;
++
++	return !(pwr_ctrl1 & CS35L41_GLOBAL_EN_MASK);
++}
++
+ static int cs35l41_dsp_audio_ev(struct snd_soc_dapm_widget *w,
+ 				struct snd_kcontrol *kcontrol, int event)
+ {
+@@ -279,9 +298,17 @@ static int cs35l41_dsp_audio_ev(struct snd_soc_dapm_widget *w,
+ 			return -EINVAL;
+ 		}
+ 
++		if (cs35l41_dsp_resume_needs_amp(cs35l41)) {
++			cs35l41->dsp_resume_pending = true;
++			return regmap_write(cs35l41->regmap, CS35L41_DSP_VIRT1_MBOX_1,
++					    CSPL_MBOX_CMD_RESUME);
++		}
++
+ 		return cs35l41_set_cspl_mbox_cmd(cs35l41->dev, cs35l41->regmap,
+ 						 CSPL_MBOX_CMD_RESUME);
+ 	case SND_SOC_DAPM_PRE_PMD:
++		cs35l41->dsp_resume_pending = false;
++
+ 		return cs35l41_set_cspl_mbox_cmd(cs35l41->dev, cs35l41->regmap,
+ 						 CSPL_MBOX_CMD_PAUSE);
+ 	default:
+@@ -560,6 +587,13 @@ static int cs35l41_main_amp_event(struct snd_soc_dapm_widget *w,
+ 		ret = cs35l41_global_enable(cs35l41->dev, cs35l41->regmap, cs35l41->hw_cfg.bst_type,
+ 					    1, &cs35l41->dsp.cs_dsp);
+ 		break;
++	case SND_SOC_DAPM_POST_PMU:
++		if (cs35l41->dsp_resume_pending) {
++			cs35l41->dsp_resume_pending = false;
++			ret = cs35l41_set_cspl_mbox_cmd(cs35l41->dev, cs35l41->regmap,
++							CSPL_MBOX_CMD_RESUME);
++		}
++		break;
+ 	case SND_SOC_DAPM_POST_PMD:
+ 		ret = cs35l41_global_enable(cs35l41->dev, cs35l41->regmap, cs35l41->hw_cfg.bst_type,
+ 					    0, &cs35l41->dsp.cs_dsp);
+@@ -616,7 +650,8 @@ static const struct snd_soc_dapm_widget cs35l41_dapm_widgets[] = {
+ 
+ 	SND_SOC_DAPM_OUT_DRV_E("Main AMP", CS35L41_PWR_CTRL2, 0, 0, NULL, 0,
+ 			       cs35l41_main_amp_event,
+-			       SND_SOC_DAPM_POST_PMD |	SND_SOC_DAPM_PRE_PMU),
++			       SND_SOC_DAPM_POST_PMD |	SND_SOC_DAPM_PRE_PMU |
++			       SND_SOC_DAPM_POST_PMU),
+ 
+ 	SND_SOC_DAPM_MUX("ASP TX1 Source", SND_SOC_NOPM, 0, 0, &asp_tx1_mux),
+ 	SND_SOC_DAPM_MUX("ASP TX2 Source", SND_SOC_NOPM, 0, 0, &asp_tx2_mux),
+diff --git a/sound/soc/codecs/cs35l41.h b/sound/soc/codecs/cs35l41.h
+index c85cbc1dd..7b5896510 100644
+--- a/sound/soc/codecs/cs35l41.h
++++ b/sound/soc/codecs/cs35l41.h
+@@ -31,6 +31,8 @@ struct cs35l41_private {
+ 	struct regmap *regmap;
+ 	struct regulator_bulk_data supplies[CS35L41_NUM_SUPPLIES];
+ 	int irq;
++	/* The firmware gets RESUME (again) once the amp is enabled */
++	bool dsp_resume_pending;
+ 	/* GPIO for /RST */
+ 	struct gpio_desc *reset_gpio;
+ };

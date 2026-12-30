@@ -1,0 +1,130 @@
+From 259ebf1952551fbfaf6349f7704f421bae7f3467 Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 18:53:06 +0000
+Subject: [PATCH 578/600] Input: samsung-w90xx - add system sleep support
+
+The driver has no sleep callbacks. Its charge work sends commands every
+30 seconds while the pen is docked, and both interrupt threads read from
+the digitizer, so a transfer can hit the I2C bus after that has been
+suspended. The dock interrupt is masked during sleep: a pen that is
+docked or taken away then goes unnoticed, SW_PEN_INSERTED and the charge
+state stay wrong until the pen is moved again, and a pen docked during
+sleep is not charged.
+
+Stop the interrupts and the charge work for the sleep, and read the dock
+line again on resume. The dock update now runs from two contexts and
+gets a lock.
+
+Found by reading the code, not seen in a log.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+---
+ drivers/input/touchscreen/samsung-w90xx.c | 49 ++++++++++++++++++++++-
+ 1 file changed, 47 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/input/touchscreen/samsung-w90xx.c b/drivers/input/touchscreen/samsung-w90xx.c
+index fafc2b1c9..476f4eb06 100644
+--- a/drivers/input/touchscreen/samsung-w90xx.c
++++ b/drivers/input/touchscreen/samsung-w90xx.c
+@@ -10,7 +10,9 @@
+ #include <linux/input.h>
+ #include <linux/interrupt.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/of.h>
++#include <linux/pm.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/slab.h>
+ #include <linux/workqueue.h>
+@@ -61,8 +63,10 @@ struct w90xx {
+ 	u8 last_hdr;
+ 
+ 	struct gpio_desc *pdct;		/* high while the pen is on the garage */
++	int pdct_irq;
+ 	struct delayed_work charge_work;
+ 	struct mutex cmd_lock;
++	struct mutex dock_lock;		/* the pdct interrupt against resume */
+ 	bool docked;
+ 	u8 charge_stage;
+ 	u8 garage_direction;		/* 1 tip up, 2 tip down, 0 unknown */
+@@ -161,8 +165,11 @@ static void w90xx_garage_reply(struct w90xx *pen, const u8 *d)
+ 
+ static void w90xx_update_docked(struct w90xx *pen)
+ {
+-	bool docked = gpiod_get_value_cansleep(pen->pdct) > 0;
++	bool docked;
++
++	guard(mutex)(&pen->dock_lock);
+ 
++	docked = gpiod_get_value_cansleep(pen->pdct) > 0;
+ 	if (docked == READ_ONCE(pen->docked))
+ 		return;
+ 	WRITE_ONCE(pen->docked, docked);
+@@ -367,6 +374,7 @@ static int w90xx_probe(struct i2c_client *client)
+ 		return -ENOMEM;
+ 	pen->client = client;
+ 	mutex_init(&pen->cmd_lock);
++	mutex_init(&pen->dock_lock);
+ 	INIT_DELAYED_WORK(&pen->charge_work, w90xx_charge_work);
+ 	i2c_set_clientdata(client, pen);
+ 
+@@ -425,7 +433,10 @@ static int w90xx_probe(struct i2c_client *client)
+ 		ret = devm_add_action_or_reset(dev, w90xx_stop_charge_work, pen);
+ 		if (ret)
+ 			return ret;
+-		ret = devm_request_threaded_irq(dev, gpiod_to_irq(pen->pdct), NULL,
++		pen->pdct_irq = gpiod_to_irq(pen->pdct);
++		if (pen->pdct_irq < 0)
++			return dev_err_probe(dev, pen->pdct_irq, "failed to get pdct irq\n");
++		ret = devm_request_threaded_irq(dev, pen->pdct_irq, NULL,
+ 						w90xx_pdct_irq,
+ 						IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING |
+ 						IRQF_ONESHOT, "w90xx-pdct", pen);
+@@ -592,6 +603,39 @@ static struct attribute *w90xx_attrs[] = {
+ };
+ ATTRIBUTE_GROUPS(w90xx);
+ 
++static int w90xx_suspend(struct device *dev)
++{
++	struct w90xx *pen = dev_get_drvdata(dev);
++
++	/* Nothing may use the I2C bus once it is suspended */
++	disable_irq(pen->client->irq);
++	if (pen->pdct) {
++		disable_irq(pen->pdct_irq);
++		cancel_delayed_work_sync(&pen->charge_work);
++	}
++
++	return 0;
++}
++
++static int w90xx_resume(struct device *dev)
++{
++	struct w90xx *pen = dev_get_drvdata(dev);
++
++	if (pen->pdct) {
++		enable_irq(pen->pdct_irq);
++		/* The pen can have been docked or taken away during sleep */
++		w90xx_update_docked(pen);
++		if (READ_ONCE(pen->docked))
++			queue_delayed_work(system_dfl_wq, &pen->charge_work,
++					   msecs_to_jiffies(W90XX_CHARGE_DELAY_MS));
++	}
++	enable_irq(pen->client->irq);
++
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(w90xx_pm_ops, w90xx_suspend, w90xx_resume);
++
+ static const struct of_device_id w90xx_of_match[] = {
+ 	{ .compatible = "samsung,wacom-w90xx" },
+ 	{ }
+@@ -603,6 +647,7 @@ static struct i2c_driver w90xx_driver = {
+ 		.name = "samsung-w90xx",
+ 		.of_match_table = w90xx_of_match,
+ 		.dev_groups = w90xx_groups,
++		.pm = pm_sleep_ptr(&w90xx_pm_ops),
+ 	},
+ 	.probe = w90xx_probe,
+ };

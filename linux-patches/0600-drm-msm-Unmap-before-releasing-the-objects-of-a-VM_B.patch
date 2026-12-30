@@ -1,0 +1,88 @@
+From 58e9403583b17fcc34cae6d7ddb8b3a480916aae Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 18:52:22 +0000
+Subject: [PATCH 600/600] drm/msm: Unmap before releasing the objects of a
+ VM_BIND job that never ran
+
+A VM_BIND job can be released without having run: when its process is
+killed while the job still waits for its dependencies, or when the ioctl
+fails after the first ops were created. The VMAs were already updated at
+that point. The ops which should have removed the old mappings from the
+page tables are dropped, though, and with them the references to the
+objects behind these mappings. The pages can then be freed while the GPU
+still has them mapped.
+
+Before "drm/msm: Don't free GEM objects from the VM_BIND scheduler
+workqueue" those references were leaked instead, which hid the problem.
+
+Apply the pending unmaps before the references are dropped, and mark the
+VM as unusable, as its state no longer matches what userspace asked for.
+
+The idea is from Rob Clark's "drm/msm/gem: Fix leaked obj in error path
+cleanup", which does this for the code without our deferred release.
+
+Link: https://patchwork.freedesktop.org/series/181721/
+---
+ drivers/gpu/drm/msm/msm_gem_vma.c | 29 +++++++++++++++++++++++++++++
+ 1 file changed, 29 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/msm_gem_vma.c b/drivers/gpu/drm/msm/msm_gem_vma.c
+index b06d4add8..e14e5b262 100644
+--- a/drivers/gpu/drm/msm/msm_gem_vma.c
++++ b/drivers/gpu/drm/msm/msm_gem_vma.c
+@@ -123,6 +123,8 @@ struct msm_vm_bind_job {
+ 	struct work_struct release_work;
+ 	/** @bos_pinned: are the GEM objects being bound pinned? */
+ 	bool bos_pinned;
++	/** @ran: were the @vm_ops applied to the pgtables? */
++	bool ran;
+ 	/** @nr_ops: the number of userspace requested ops */
+ 	unsigned int nr_ops;
+ 	/**
+@@ -727,6 +729,7 @@ msm_vma_job_run(struct drm_sched_job *_job)
+ 
+ 	mutex_lock(&vm->mmu_lock);
+ 	vm->mmu->prealloc = &job->prealloc;
++	job->ran = true;
+ 
+ 	/*
+ 	 * The ops keep their object references until the job is released, see
+@@ -812,12 +815,38 @@ msm_gem_vma_fini(void)
+ 	destroy_workqueue(msm_vma_release_wq);
+ }
+ 
++/*
++ * The VMAs were already updated when the ops were created, so a job that never
++ * runs leaves the VM out of sync with what userspace asked for.  Its objects
++ * are about to be released, so at least remove their old mappings.
++ */
++static void
++msm_vma_job_cancel_ops(struct msm_vm_bind_job *job)
++{
++	struct msm_gem_vm *vm = to_msm_vm(job->vm);
++	struct msm_vm_op *op;
++
++	if (job->ran || list_empty(&job->vm_ops))
++		return;
++
++	msm_gem_vm_unusable(job->vm);
++
++	guard(mutex)(&vm->mmu_lock);
++
++	list_for_each_entry(op, &job->vm_ops, node) {
++		if (op->op == MSM_VM_OP_UNMAP)
++			vm_unmap_op(vm, &op->unmap);
++	}
++}
++
+ static void
+ msm_vma_job_free(struct drm_sched_job *_job)
+ {
+ 	struct msm_vm_bind_job *job = to_msm_vm_bind_job(_job);
+ 	struct msm_gem_vm *vm = to_msm_vm(job->vm);
+ 
++	msm_vma_job_cancel_ops(job);
++
+ 	vm->mmu->funcs->prealloc_cleanup(vm->mmu, &job->prealloc);
+ 
+ 	atomic_sub(job->prealloc.count, &vm->prealloc_throttle.in_flight);

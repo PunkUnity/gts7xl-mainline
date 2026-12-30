@@ -1,0 +1,51 @@
+From 4b0b1db765218983ca5232a71bcc90ebd2403b19 Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 18:53:07 +0000
+Subject: [PATCH 579/600] Input: samsung-stm32-pogo - do not read frames while
+ the bus sleeps
+
+The interrupt stays enabled over system sleep so that the cover can wake
+the tablet. When it does, the handler thread runs before the I2C
+controller has runtime PM back, and the transfer fails:
+
+  geni_i2c 994000.i2c: error turning SE resources:-13
+  samsung-stm32-pogo 9-002a: header write failed: -13
+
+The line is level triggered, so the handler spins until the bus is back
+and only then gets the frame.
+
+Disable the interrupt in suspend, as other I2C input drivers do. The irq
+core enables a disabled interrupt that is armed for wakeup, because the
+TLMM and PDC irqchips set IRQCHIP_ENABLE_WAKEUP_ON_SUSPEND. So it still
+wakes the system, and the frame is read once pogo_resume() enables it.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+---
+ drivers/input/keyboard/samsung-stm32-pogo.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/drivers/input/keyboard/samsung-stm32-pogo.c b/drivers/input/keyboard/samsung-stm32-pogo.c
+index c351432c8..5a05c9fb4 100644
+--- a/drivers/input/keyboard/samsung-stm32-pogo.c
++++ b/drivers/input/keyboard/samsung-stm32-pogo.c
+@@ -583,6 +583,12 @@ static int pogo_suspend(struct device *dev)
+ 	if (was_off && READ_ONCE(kbd->powered))
+ 		msleep(300);
+ 
++	/*
++	 * A frame must not be fetched before the I2C bus is back. The irq core
++	 * enables the line again while it is armed for wakeup, and pogo_resume()
++	 * lets the handler run.
++	 */
++	disable_irq(kbd->client->irq);
+ 	kbd->wake_armed = device_may_wakeup(dev) && READ_ONCE(kbd->powered) &&
+ 			  !enable_irq_wake(kbd->client->irq);
+ 	return 0;
+@@ -595,6 +601,7 @@ static int pogo_resume(struct device *dev)
+ 	if (kbd->wake_armed)
+ 		disable_irq_wake(kbd->client->irq);
+ 	kbd->wake_armed = false;
++	enable_irq(kbd->client->irq);
+ 
+ 	/* The keyboard can have come or gone during sleep */
+ 	enable_irq(kbd->conn_irq);

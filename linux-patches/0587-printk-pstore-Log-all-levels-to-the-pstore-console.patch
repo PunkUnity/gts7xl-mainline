@@ -1,0 +1,81 @@
+From 1337a4db1a8588edcf33a0d22e11b52fd0993732 Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 20:21:58 +0000
+Subject: [PATCH 587/600] printk: pstore: Log all levels to the pstore console
+
+The console loglevel is there to keep a screen or a slow serial line
+quiet, but it also filters what the pstore console writes to memory. With
+"dmesg -n 1", which keeps kernel messages off the display, the log that
+ramoops keeps ends with the first seconds of the start, and nothing is
+left of a reset that comes without a panic.
+
+Add CON_ALL_LEVELS for legacy consoles that want every record, and set it
+for the pstore console.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+---
+ fs/pstore/platform.c    | 3 ++-
+ include/linux/console.h | 4 ++++
+ kernel/printk/printk.c  | 6 ++++--
+ 3 files changed, 10 insertions(+), 3 deletions(-)
+
+diff --git a/fs/pstore/platform.c b/fs/pstore/platform.c
+index 1ad6e40f4..4f7230d39 100644
+--- a/fs/pstore/platform.c
++++ b/fs/pstore/platform.c
+@@ -426,7 +426,8 @@ static void pstore_register_console(void)
+ 	 * Always initialize flags here since prior unregister_console()
+ 	 * calls may have changed settings (specifically CON_ENABLED).
+ 	 */
+-	pstore_console.flags = CON_PRINTBUFFER | CON_ENABLED | CON_ANYTIME;
++	pstore_console.flags = CON_PRINTBUFFER | CON_ENABLED | CON_ANYTIME |
++			       CON_ALL_LEVELS;
+ 	register_console(&pstore_console);
+ }
+ 
+diff --git a/include/linux/console.h b/include/linux/console.h
+index cb8be9ea4..291fd4851 100644
+--- a/include/linux/console.h
++++ b/include/linux/console.h
+@@ -184,6 +184,9 @@ static inline void con_debug_leave(void) { }
+  *			constraints.
+  * @CON_NBCON_ATOMIC_UNSAFE: The write_atomic() callback is not safe and is
+  *			therefore only used by nbcon_atomic_flush_unsafe().
++ * @CON_ALL_LEVELS:	The console gets every record, whatever the console
++ *			loglevel is. For a log in memory, which costs nothing
++ *			on a screen or a serial line. Legacy consoles only.
+  */
+ enum cons_flags {
+ 	CON_PRINTBUFFER		= BIT(0),
+@@ -196,6 +199,7 @@ enum cons_flags {
+ 	CON_SUSPENDED		= BIT(7),
+ 	CON_NBCON		= BIT(8),
+ 	CON_NBCON_ATOMIC_UNSAFE	= BIT(9),
++	CON_ALL_LEVELS		= BIT(10),
+ };
+ 
+ /**
+diff --git a/kernel/printk/printk.c b/kernel/printk/printk.c
+index 5dbcf8a99..4ab4e64b2 100644
+--- a/kernel/printk/printk.c
++++ b/kernel/printk/printk.c
+@@ -3127,7 +3127,9 @@ struct printk_buffers printk_shared_pbufs;
+  */
+ static bool console_emit_next_record(struct console *con, bool *handover, int cookie)
+ {
+-	bool is_extended = console_srcu_read_flags(con) & CON_EXTENDED;
++	short con_flags = console_srcu_read_flags(con);
++	bool is_extended = con_flags & CON_EXTENDED;
++	bool may_suppress = !(con_flags & CON_ALL_LEVELS);
+ 	char *outbuf = &printk_shared_pbufs.outbuf[0];
+ 	struct printk_message pmsg = {
+ 		.pbufs = &printk_shared_pbufs,
+@@ -3136,7 +3138,7 @@ static bool console_emit_next_record(struct console *con, bool *handover, int co
+ 
+ 	*handover = false;
+ 
+-	if (!printk_get_next_message(&pmsg, con->seq, is_extended, true))
++	if (!printk_get_next_message(&pmsg, con->seq, is_extended, may_suppress))
+ 		return false;
+ 
+ 	con->dropped += pmsg.dropped;
