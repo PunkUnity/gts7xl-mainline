@@ -12,17 +12,44 @@
 #  - Sensors: the DSP streams wake the CPU many times a second.
 #    The file service goes too: the SLPI calls it during suspend, and with
 #    the server frozen sensor_process crashes and restarts on wake.
+#  - Charging: gts7xl-charge-control lowers the current of a warm battery, but
+#    stands still in sleep. It stops, and the current goes to its safe value.
+#    After wake it starts again and sets the current for the temperature then.
+#  - What woke the tablet: the kernel counts the events of every wakeup source
+#    and keeps the interrupt that ended the sleep, but does not log either.
+#    The difference of the counters goes to the journal, as "gts7xl-sleep".
 SENSORS="gts7xl-sensord-accel gts7xl-sensord-light gts7xl-sensord-motion@gyro gts7xl-sensord-motion@mag gts7xl-sensord-motion@compass gts7xl-sensord-fs"
 STATE=/run/gts7xl-sleep
 WIFI_IN_SLEEP=off
 [ -r /etc/gts7xl/sleep.conf ] && . /etc/gts7xl/sleep.conf
+CHARGE=gts7xl-charge-control.service
+CC=/sys/class/power_supply/max77705-charger/constant_charge_current
+SAFE=900000
+# name and events of every wakeup source, one sum for each name
+wakes() {
+	for w in /sys/class/wakeup/wakeup*; do
+		read -r n < "$w/name" && read -r c < "$w/event_count" && echo "$n $c"
+	done 2> /dev/null | awk '{ c = $NF; $NF = ""; sum[$0] += c } END { for (n in sum) print sum[n], n }'
+}
 case "$1/$2" in
 pre/*)
 	mkdir -p $STATE
+	wakes > $STATE/wakes
+	# Only post removes these files: if it did not run, they still hold
 	for s in $SENSORS; do
 		systemctl -q is-active "$s" && echo "$s"
-	done > $STATE/sensors
+	done >> $STATE/sensors
 	[ -s $STATE/sensors ] && systemctl stop $(cat $STATE/sensors)
+
+	case $(systemctl is-active $CHARGE) in
+	active|activating) touch $STATE/charge; systemctl stop $CHARGE ;;
+	esac
+	cc=$(cat $CC 2>/dev/null)
+	if [ "${cc:-0}" -gt $SAFE ]; then
+		[ -e $STATE/cc ] || echo "$cc" > $STATE/cc
+		echo $SAFE > $CC
+	fi
+
 	if [ "$WIFI_IN_SLEEP" = wow ]; then
 		for phy in /sys/class/ieee80211/*; do
 			[ -e "$phy" ] || continue
@@ -38,6 +65,20 @@ pre/*)
 	fi
 	;;
 post/*)
+	if [ -s $STATE/wakes ]; then
+		who=$(wakes | awk 'NR == FNR { c = $1; $1 = ""; b[$0] = c; next }
+			{ c = $1; $1 = ""; if (c > b[$0]) { printf "%s%s", sep, substr($0, 2); sep = ", " } }' $STATE/wakes -)
+		irq=$(cat /sys/power/pm_wakeup_irq 2> /dev/null)
+		[ -z "$irq" ] || irq=" (interrupt $irq$(awk -v i="$irq:" '$1 == i { print " " $NF }' /proc/interrupts))"
+		logger -t gts7xl-sleep "woke up by: ${who:-nothing that counts its events}$irq"
+		rm -f $STATE/wakes
+	fi
+	if [ -e $STATE/charge ]; then
+		systemctl start --no-block $CHARGE
+	elif [ -s $STATE/cc ]; then
+		cat $STATE/cc > $CC	# nobody else sets it
+	fi
+	rm -f $STATE/charge $STATE/cc
 	[ -e $STATE/wifi ] && rfkill unblock wlan
 	rm -f $STATE/wifi
 	[ -s $STATE/sensors ] && systemctl start --no-block $(cat $STATE/sensors)
