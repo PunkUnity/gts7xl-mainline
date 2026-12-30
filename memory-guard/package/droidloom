@@ -1,0 +1,24 @@
+#!/bin/sh
+# droidloom on|off
+# DroidLoom's own low-memory helper never closes anything. "on" puts one in its place that closes
+# background apps, "off" brings the original back. pacman runs "on" after every DroidLoom update.
+# If DroidLoom ever ships a helper that does the job, this leaves it alone.
+R=${ROOT:-}/usr/lib/droidloom/runtime; OUR=${ROOT:-}/usr/lib/memory-guard; OLD=${ROOT:-}/var/lib/memory-guard/droidloom
+RC=$R/compat/lmkd-first-pixels.rc; BIN=$R/bin/droidloom-lmkd-compat
+put() { install -m "$1" "$2" "$3.new" && mv -f "$3.new" "$3"; }
+case ${1:-} in
+on)
+	[ -f "$RC" ] && [ -f "$BIN" ] || exit 0
+	if grep -q 'but never kills a' "$RC"; then
+		mkdir -p "$OLD" && cp -p "$RC" "$OLD/rc" && cp -p "$BIN" "$OLD/bin" || exit 1
+	elif ! cmp -s "$RC" "$OLD/put"; then
+		echo "DroidLoom has a new low-memory helper of its own. It stays."; exit 0
+	fi
+	put 755 "$OUR/droidloom-lmkd" "$BIN" && put 644 "$OUR/droidloom-lmkd.rc" "$RC" && cp "$RC" "$OLD/put" || exit 1
+	echo "DroidLoom closes background apps when memory runs low, from its next start on" ;;
+off)
+	[ -f "$RC" ] && cmp -s "$RC" "$OLD/put" && [ -f "$OLD/rc" ] && [ -f "$OLD/bin" ] || exit 0
+	put 755 "$OLD/bin" "$BIN" && put 644 "$OLD/rc" "$RC" || exit 1
+	echo "DroidLoom has its original helper again, from its next start on" ;;
+*) echo "droidloom on|off" >&2; exit 2 ;;
+esac

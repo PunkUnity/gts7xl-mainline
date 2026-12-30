@@ -1,0 +1,21 @@
+[Unit]
+Description=Close an app before memory runs out and everything stands still
+Documentation=file:///etc/memory-guard.conf
+ConditionPathExists=/proc/pressure/memory
+# It has to come back, however often
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/memory-guard
+Restart=always
+RestartSec=2
+OOMScoreAdjust=-1000
+MemoryMin=8M
+Nice=-20
+LimitMEMLOCK=infinity
+ProtectSystem=strict
+PrivateTmp=yes
+NoNewPrivileges=no
+
+[Install]
+WantedBy=multi-user.target

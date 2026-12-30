@@ -1,0 +1,19 @@
+# Droidloom development-only first-pixels policy.
+#
+# The stock Android 17 lmkd exits in libmemevents while entering a shared-kernel
+# cell. ActivityManager synchronously waits for its control socket while holding
+# the global activity lock, so leaving the socket disconnected makes every app
+# process time out during attach. The narrow Rust replacement serves that socket
+# and ends cached and old background apps when the machine runs short of memory.
+# It polls the pressure counters, because the cell's /proc is read-only.
+# SYS_ADMIN lets it mount a private procfs for the kernel's OOM scores; it gives
+# the capability up before it accepts a connection.
+
+service lmkd /system/bin/lmkd
+    class core
+    user lmkd
+    group lmkd system readproc
+    capabilities DAC_OVERRIDE KILL IPC_LOCK SYS_ADMIN SYS_NICE SYS_RESOURCE
+    socket lmkd seqpacket+passcred 0660 system system
+    task_profiles ServiceCapacityLow
+    stdio_to_kmsg

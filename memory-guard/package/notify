@@ -1,0 +1,12 @@
+#!/bin/sh
+# notify NAME MB: tells everyone who is logged in at a screen which app was closed
+for bus in /run/user/*/bus; do
+	[ -S "$bus" ] || continue
+	dir=${bus%/bus}; user=$(id -nu "${dir##*/}" 2> /dev/null) || continue
+	timeout 10 runuser -u "$user" -- env DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" gdbus call --session \
+		--dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
+		--method org.freedesktop.Notifications.Notify "Memory guard" "uint32 0" dialog-warning \
+		"Closed $1: memory was full" "It used $2 MB. Close other apps before you start it again." \
+		"@as []" "@a{sv} {}" "int32 15000" > /dev/null 2>&1
+done
+exit 0

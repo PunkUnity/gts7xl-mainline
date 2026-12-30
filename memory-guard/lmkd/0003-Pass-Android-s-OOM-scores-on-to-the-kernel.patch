@@ -1,0 +1,357 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 06:55:12 +0000
+Subject: [PATCH 3/3] Pass Android's OOM scores on to the kernel
+
+The stock lmkd writes each score from ActivityManager to
+/proc/PID/oom_score_adj. The replacement does not, and could not: the
+cell's /proc is mounted read-only. Every Android process therefore keeps
+the value it inherited. If the kernel runs out of memory all the same, it
+chooses among them by size alone, and may end the app on screen or
+system_server while cached apps survive.
+
+Mount a second procfs that is never attached to the file system and that
+only lmkd holds a descriptor for, and write the scores through it. It is
+mounted with subset=pid, so sysrq-trigger, sysctls and the other
+kernel-wide files that the read-only mount protects are not in it.
+Mounting needs CAP_SYS_ADMIN, which lmkd.rc now grants and lmkd gives up
+before it accepts a connection.
+
+Raise negative scores to 0. Android marks its system processes down to
+-1000, which on a shared kernel would protect them more than the host's
+own system services. Programs of the desktop session normally have 100 to
+200 from systemd, so the kernel may still end one of those before an
+Android process at 0. What changes is that cached and background apps,
+with their higher scores, go first.
+
+Without the mount, for example on kernels before 5.8, which lack
+subset=pid, lmkd says so once and works as before.
+---
+ android/lmkd-compat/droidloom-lmkd-compat.rs | 198 +++++++++++++++----
+ android/lmkd-compat/lmkd-first-pixels.rc     |   4 +-
+ packaging/compat/lmkd.rc                     |   4 +-
+ 3 files changed, 171 insertions(+), 35 deletions(-)
+
+diff --git a/android/lmkd-compat/droidloom-lmkd-compat.rs b/android/lmkd-compat/droidloom-lmkd-compat.rs
+index 92b8d57..68662eb 100644
+--- a/android/lmkd-compat/droidloom-lmkd-compat.rs
++++ b/android/lmkd-compat/droidloom-lmkd-compat.rs
+@@ -10,11 +10,13 @@
+ //!
+ //! The cell's /proc is read-only, so pressure stall information cannot be
+ //! armed as a trigger. Its counters are readable and are sampled instead.
++//! Scores reach the kernel's own OOM killer through a private procfs mount.
+ 
+ use std::cmp::Reverse;
+ use std::collections::BTreeMap;
+ use std::env;
+-use std::fs;
++use std::ffi::{CStr, CString};
++use std::fs::{self, File};
+ use std::io::{self, Read, Write};
+ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+ use std::os::unix::net::{UnixListener, UnixStream};
+@@ -54,6 +56,15 @@ const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
+ /// How long to wait for an ended process to give its memory back.
+ const EXIT_TIMEOUT: Duration = Duration::from_secs(2);
+ 
++// linux/mount.h and linux/capability.h.
++const FSOPEN_CLOEXEC: libc::c_uint = 1;
++const FSCONFIG_SET_STRING: libc::c_uint = 1;
++const FSCONFIG_CMD_CREATE: libc::c_uint = 6;
++const FSMOUNT_CLOEXEC: libc::c_uint = 1;
++const MOUNT_ATTR_NOSUID_NODEV_NOEXEC: libc::c_uint = 0x2 | 0x4 | 0x8;
++const LINUX_CAPABILITY_VERSION_3: u32 = 0x2008_0522;
++const CAP_SYS_ADMIN: u32 = 21;
++
+ /// Host memory in KiB, from /proc/meminfo.
+ #[derive(Clone, Copy)]
+ struct Memory {
+@@ -154,6 +165,8 @@ struct Process {
+ 
+ #[derive(Default)]
+ struct Registry {
++    /// Procfs through which the kernel's OOM killer learns the scores.
++    proc: Option<OwnedFd>,
+     processes: BTreeMap<i32, Process>,
+     kill_listeners: BTreeMap<u64, UnixStream>,
+     kills: BTreeMap<i32, i32>,
+@@ -172,12 +185,15 @@ impl Registry {
+             .collect();
+         let (&command, arguments) = words.split_first()?;
+         match (command, arguments) {
+-            (LMK_PROCPRIO, [pid, uid, score] | [pid, uid, score, _] | [pid, uid, score, _, _]) => {
+-                self.set_priority(client, *pid, *uid, *score);
++            (LMK_PROCPRIO, [pid, uid, score] | [pid, uid, score, _]) => {
++                self.set_priority(client, *pid, *uid, *score, false);
++            }
++            (LMK_PROCPRIO, [pid, uid, score, _, lmkd_only]) => {
++                self.set_priority(client, *pid, *uid, *score, *lmkd_only != 0);
+             }
+             (LMK_PROCS_PRIO, processes) if processes.len() % PROCESS_WORDS == 0 => {
+                 for process in processes.chunks_exact(PROCESS_WORDS) {
+-                    self.set_priority(client, process[0], process[1], process[2]);
++                    self.set_priority(client, process[0], process[1], process[2], process[4] != 0);
+                 }
+             }
+             (LMK_PROCREMOVE, [pid]) => {
+@@ -203,36 +219,43 @@ impl Registry {
+         None
+     }
+ 
+-    fn set_priority(&mut self, client: u64, pid: i32, uid: i32, score: i32) {
++    fn set_priority(&mut self, client: u64, pid: i32, uid: i32, score: i32, lmkd_only: bool) {
+         if pid <= 1 || !(OOM_SCORE_ADJ_MIN..=OOM_SCORE_ADJ_MAX).contains(&score) {
+             return;
+         }
+-        self.next_order += 1;
+-        let order = self.next_order;
+-        if let Some(process) = self.processes.get_mut(&pid) {
+-            if process.client != client {
+-                return;
+-            }
+-            if process.uid == uid && !exited(&process.pidfd, Duration::ZERO) {
+-                process.score = score;
+-                process.order = order;
+-                return;
+-            }
++        if self
++            .processes
++            .get(&pid)
++            .is_some_and(|process| process.client != client)
++        {
++            return;
+         }
+         // Without a pidfd the process is gone or cannot be ended safely.
+-        self.processes.remove(&pid);
+-        if let Ok(pidfd) = open_pidfd(pid) {
+-            self.processes.insert(
+-                pid,
+-                Process {
+-                    pidfd,
+-                    uid,
+-                    score,
+-                    client,
+-                    order,
+-                },
+-            );
++        let pidfd = match self.processes.remove(&pid) {
++            Some(process) if process.uid == uid && !exited(&process.pidfd, Duration::ZERO) => {
++                process.pidfd
++            }
++            _ => match open_pidfd(pid) {
++                Ok(pidfd) => pidfd,
++                Err(_) => return,
++            },
++        };
++        if let Some(proc) = self.proc.as_ref().filter(|_| !lmkd_only) {
++            if let Err(error) = set_kernel_score(proc, pid, &pidfd, score) {
++                eprintln!("Droidloom LMKD: score {pid}: {error}");
++            }
+         }
++        self.next_order += 1;
++        self.processes.insert(
++            pid,
++            Process {
++                pidfd,
++                uid,
++                score,
++                client,
++                order: self.next_order,
++            },
++        );
+     }
+ 
+     fn purge(&mut self, client: u64) {
+@@ -333,15 +356,18 @@ impl Status {
+     }
+ }
+ 
+-fn open_pidfd(pid: i32) -> io::Result<OwnedFd> {
+-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+-    match RawFd::try_from(fd) {
+-        // The kernel just returned this descriptor to us alone.
++/// Takes over a descriptor the kernel just returned to this caller alone.
++fn owned_fd(result: libc::c_long) -> io::Result<OwnedFd> {
++    match RawFd::try_from(result) {
+         Ok(fd) if fd >= 0 => Ok(unsafe { OwnedFd::from_raw_fd(fd) }),
+         _ => Err(io::Error::last_os_error()),
+     }
+ }
+ 
++fn open_pidfd(pid: i32) -> io::Result<OwnedFd> {
++    owned_fd(unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) })
++}
++
+ fn kill(pidfd: &OwnedFd) -> io::Result<()> {
+     let result = unsafe {
+         libc::syscall(
+@@ -370,6 +396,79 @@ fn exited(pidfd: &OwnedFd, timeout: Duration) -> bool {
+     unsafe { libc::poll(&raw mut descriptor, 1, timeout) == 1 }
+ }
+ 
++/// Tells the kernel how readily to end the process if it runs out of memory.
++fn set_kernel_score(proc: &OwnedFd, pid: i32, pidfd: &OwnedFd, score: i32) -> io::Result<()> {
++    let path = CString::new(format!("{pid}/oom_score_adj"))?;
++    let flags = libc::O_WRONLY | libc::O_CLOEXEC;
++    let mut file = File::from(owned_fd(
++        unsafe { libc::openat(proc.as_raw_fd(), path.as_ptr(), flags) }.into(),
++    )?);
++    // The file belongs to the registered process only if that still exists.
++    if exited(pidfd, Duration::ZERO) {
++        return Ok(());
++    }
++    // Android must not be protected more than the host's system services. The
++    // desktop's own services normally have 100 to 200 and may still go before a
++    // process at 0; cached and background apps have more and go first.
++    file.write_all(score.max(0).to_string().as_bytes())
++}
++
++/// Mounts a procfs that only this process can reach. It holds the process
++/// directories alone, without the kernel-wide controls.
++fn private_proc() -> io::Result<OwnedFd> {
++    let configure =
++        |context: &OwnedFd, command: libc::c_uint, key: Option<&CStr>, value: Option<&CStr>| {
++            let pointer = |text: Option<&CStr>| text.map_or(std::ptr::null(), CStr::as_ptr);
++            let context = context.as_raw_fd();
++            match unsafe {
++                libc::syscall(
++                    libc::SYS_fsconfig,
++                    context,
++                    command,
++                    pointer(key),
++                    pointer(value),
++                    0,
++                )
++            } {
++                0 => Ok(()),
++                _ => Err(io::Error::last_os_error()),
++            }
++        };
++    let context =
++        owned_fd(unsafe { libc::syscall(libc::SYS_fsopen, c"proc".as_ptr(), FSOPEN_CLOEXEC) })?;
++    configure(&context, FSCONFIG_SET_STRING, Some(c"subset"), Some(c"pid"))?;
++    configure(&context, FSCONFIG_CMD_CREATE, None, None)?;
++    owned_fd(unsafe {
++        libc::syscall(
++            libc::SYS_fsmount,
++            context.as_raw_fd(),
++            FSMOUNT_CLOEXEC,
++            MOUNT_ATTR_NOSUID_NODEV_NOEXEC,
++        )
++    })
++}
++
++/// Gives up `CAP_SYS_ADMIN`, which only the private mount needs. Threads
++/// started later inherit the result.
++fn drop_mount_capability() -> io::Result<()> {
++    // Version, pid; then effective, permitted, inheritable for each half.
++    let mut header = [LINUX_CAPABILITY_VERSION_3, 0];
++    let mut sets = [0_u32; 6];
++    let done = unsafe {
++        libc::syscall(libc::SYS_capget, header.as_mut_ptr(), sets.as_mut_ptr()) == 0 && {
++            for set in &mut sets[..3] {
++                *set &= !(1 << CAP_SYS_ADMIN);
++            }
++            libc::syscall(libc::SYS_capset, header.as_mut_ptr(), sets.as_ptr()) == 0
++        }
++    };
++    if done {
++        Ok(())
++    } else {
++        Err(io::Error::last_os_error())
++    }
++}
++
+ fn lock(registry: &Mutex<Registry>) -> MutexGuard<'_, Registry> {
+     registry.lock().unwrap_or_else(PoisonError::into_inner)
+ }
+@@ -470,7 +569,15 @@ fn main() {
+         );
+     }
+ 
+-    let registry = Arc::new(Mutex::new(Registry::default()));
++    let proc = private_proc()
++        .inspect_err(|error| eprintln!("Droidloom LMKD: scores stay out of the kernel: {error}"))
++        .ok();
++    drop_mount_capability().unwrap_or_else(|error| panic!("LMKD capabilities: {error}"));
++
++    let registry = Arc::new(Mutex::new(Registry {
++        proc,
++        ..Registry::default()
++    }));
+     let watched = Arc::clone(&registry);
+     thread::spawn(move || watch_memory(&watched));
+ 
+@@ -625,6 +732,31 @@ mod tests {
+         assert!(registry.processes.is_empty());
+     }
+ 
++    #[test]
++    fn the_kernel_learns_scores_without_protecting_android() {
++        let app = App::start();
++        let root = env::temp_dir().join(format!("droidloom-lmkd-{}", app.pid()));
++        let file = root.join(app.pid().to_string()).join("oom_score_adj");
++        fs::create_dir_all(file.parent().unwrap()).unwrap();
++        let mut registry = Registry {
++            proc: Some(File::open(&root).unwrap().into()),
++            ..Registry::default()
++        };
++        for (score, lmkd_only, expected) in [
++            (950, 0, "950"),
++            (-900, 0, "0"),
++            (200, 0, "200"),
++            (700, 1, ""),
++        ] {
++            fs::write(&file, "").unwrap();
++            let priority = [LMK_PROCPRIO, app.pid(), own_uid(), score, 0, lmkd_only];
++            send(&mut registry, 1, &priority);
++            assert_eq!(fs::read_to_string(&file).unwrap(), expected);
++            assert_eq!(registry.processes[&app.pid()].score, score);
++        }
++        fs::remove_dir_all(root).unwrap();
++    }
++
+     #[test]
+     fn a_connection_changes_only_its_own_processes() {
+         let app = App::start();
+diff --git a/android/lmkd-compat/lmkd-first-pixels.rc b/android/lmkd-compat/lmkd-first-pixels.rc
+index ecc2e0a..73ab24e 100644
+--- a/android/lmkd-compat/lmkd-first-pixels.rc
++++ b/android/lmkd-compat/lmkd-first-pixels.rc
+@@ -6,12 +6,14 @@
+ # process time out during attach. The narrow Rust replacement serves that socket
+ # and ends cached and old background apps when the machine runs short of memory.
+ # It polls the pressure counters, because the cell's /proc is read-only.
++# SYS_ADMIN lets it mount a private procfs for the kernel's OOM scores; it gives
++# the capability up before it accepts a connection.
+ 
+ service lmkd /system/bin/lmkd
+     class core
+     user lmkd
+     group lmkd system readproc
+-    capabilities DAC_OVERRIDE KILL IPC_LOCK SYS_NICE SYS_RESOURCE
++    capabilities DAC_OVERRIDE KILL IPC_LOCK SYS_ADMIN SYS_NICE SYS_RESOURCE
+     socket lmkd seqpacket+passcred 0660 system system
+     task_profiles ServiceCapacityLow
+     stdio_to_kmsg
+diff --git a/packaging/compat/lmkd.rc b/packaging/compat/lmkd.rc
+index ecc2e0a..73ab24e 100644
+--- a/packaging/compat/lmkd.rc
++++ b/packaging/compat/lmkd.rc
+@@ -6,12 +6,14 @@
+ # process time out during attach. The narrow Rust replacement serves that socket
+ # and ends cached and old background apps when the machine runs short of memory.
+ # It polls the pressure counters, because the cell's /proc is read-only.
++# SYS_ADMIN lets it mount a private procfs for the kernel's OOM scores; it gives
++# the capability up before it accepts a connection.
+ 
+ service lmkd /system/bin/lmkd
+     class core
+     user lmkd
+     group lmkd system readproc
+-    capabilities DAC_OVERRIDE KILL IPC_LOCK SYS_NICE SYS_RESOURCE
++    capabilities DAC_OVERRIDE KILL IPC_LOCK SYS_ADMIN SYS_NICE SYS_RESOURCE
+     socket lmkd seqpacket+passcred 0660 system system
+     task_profiles ServiceCapacityLow
+     stdio_to_kmsg

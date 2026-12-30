@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/lib/droidloom/runtime/bin/droidloom-lmkd-compat
+
+[Action]
+Description = Letting DroidLoom close background apps when memory runs low...
+When = PostTransaction
+Exec = /usr/lib/memory-guard/droidloom on

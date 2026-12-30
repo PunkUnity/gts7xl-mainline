@@ -1,0 +1,13 @@
+post_install() {
+	/usr/lib/memory-guard/droidloom on
+	[ ! -d /run/systemd/system ] || { systemctl daemon-reload; systemctl restart memory-guard.service; }
+}
+post_upgrade() { post_install; }
+pre_remove() {
+	/usr/lib/memory-guard/droidloom off
+	[ ! -d /run/systemd/system ] || systemctl stop memory-guard.service
+}
+post_remove() {
+	[ ! -d /run/systemd/system ] || systemctl daemon-reload
+	echo "The old memory settings are back after a restart."
+}

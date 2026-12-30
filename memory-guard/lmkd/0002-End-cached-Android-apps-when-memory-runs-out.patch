@@ -1,0 +1,1004 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 06:52:52 +0000
+Subject: [PATCH 2/3] End cached Android apps when memory runs out
+
+The lmkd stand-in accepts every packet from ActivityManager and discards
+it. ActivityManager limits the number of cached processes, but nothing in
+the cell reacts to memory pressure, so Play services, WebView renderers
+and closed apps can fill RAM and swap while the host, desktop included,
+reclaims and stalls.
+
+Keep the pid, uid and oom_score_adj from the process packets, and end the
+process with the highest score when memory is short:
+
+- Memory is short when little of it is available, or swap is full and not
+  much is available, and tasks stall waiting for memory. Below 5 %
+  available a stall is not required.
+- Only cached apps (900 and up) go at first. Old background services
+  (above 700, the stock lmkd's limit for low memory) follow when all
+  tasks stall or memory is nearly exhausted. Nothing at 700 or below is
+  ever ended: the previous app, home, active services, audible and
+  visible apps.
+- At most one process is ended per second, and the next decision waits
+  until that one has exited and given its memory back.
+
+PSI is sampled, because arming a trigger means writing to
+/proc/pressure/memory and the cell's /proc is read-only. Kernels without
+PSI fall back to available memory alone.
+
+Each process is held by a pidfd from the moment it is registered, and its
+uid is compared before the kill, so a reused pid is never signalled.
+Kills are counted for LMK_GETKILLCNT and reported to subscribers, which
+lets ActivityManager record low memory as the exit reason.
+
+Make the program a workspace crate, so that cargo runs its tests and can
+build it without the Android tree.
+---
+ Android.bp                                   |   5 +-
+ Cargo.lock                                   |   7 +
+ Cargo.toml                                   |   1 +
+ android/lmkd-compat/Cargo.toml               |  24 +
+ android/lmkd-compat/droidloom-lmkd-compat.rs | 762 +++++++++++++++++--
+ android/lmkd-compat/lmkd-first-pixels.rc     |   6 +-
+ docs/native-app-integration.md               |  18 +-
+ packaging/compat/lmkd.rc                     |   6 +-
+ 8 files changed, 764 insertions(+), 65 deletions(-)
+ create mode 100644 android/lmkd-compat/Cargo.toml
+
+diff --git a/Android.bp b/Android.bp
+index 1db0058..fccd656 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -420,9 +420,8 @@ rust_library {
+     ],
+ }
+ 
+-// Development-only LMKD protocol endpoint. The Android cell's memory budget
+-// is enforced outside Android; this keeps ActivityManager non-blocking without
+-// claiming or implementing process-killing policy inside the guest.
++// Low-memory killer in place of the stock lmkd, which cannot run in a
++// shared-kernel cell. It ends only cached and old background apps.
+ rust_binary {
+     name: "droidloom-lmkd-compat",
+     crate_name: "droidloom_lmkd_compat",
+diff --git a/Cargo.lock b/Cargo.lock
+index f31d2bd..6d5a53b 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -760,6 +760,13 @@ dependencies = [
+ name = "droidloom-input-protocol"
+ version = "0.1.0"
+ 
++[[package]]
++name = "droidloom-lmkd-compat"
++version = "0.1.0"
++dependencies = [
++ "libc",
++]
++
+ [[package]]
+ name = "droidloom-mesa"
+ version = "0.1.0"
+diff --git a/Cargo.toml b/Cargo.toml
+index fec8bee..e04ea7b 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,6 +1,7 @@
+ [workspace]
+ members = [
+     "android/framework/droidloom-window-policy",
++    "android/lmkd-compat",
+     "android/runtime/droidloom-classpath-wrapper",
+     "android/power/droidloom-power",
+     "android/haptics/droidloom-haptics",
+diff --git a/android/lmkd-compat/Cargo.toml b/android/lmkd-compat/Cargo.toml
+new file mode 100644
+index 0000000..4bc4977
+--- /dev/null
++++ b/android/lmkd-compat/Cargo.toml
+@@ -0,0 +1,24 @@
++[package]
++name = "droidloom-lmkd-compat"
++description = "Low-memory killer for the Android cell"
++version.workspace = true
++edition.workspace = true
++rust-version.workspace = true
++license.workspace = true
++repository.workspace = true
++
++[[bin]]
++name = "droidloom-lmkd-compat"
++path = "droidloom-lmkd-compat.rs"
++
++[dependencies]
++libc.workspace = true
++
++[lints.rust]
++unsafe_code = "allow"
++unsafe_op_in_unsafe_fn = "deny"
++missing_docs = "warn"
++
++[lints.clippy]
++all = { level = "warn", priority = -1 }
++pedantic = { level = "warn", priority = -1 }
+diff --git a/android/lmkd-compat/droidloom-lmkd-compat.rs b/android/lmkd-compat/droidloom-lmkd-compat.rs
+index ca495da..92b8d57 100644
+--- a/android/lmkd-compat/droidloom-lmkd-compat.rs
++++ b/android/lmkd-compat/droidloom-lmkd-compat.rs
+@@ -1,44 +1,415 @@
+-//! Development-only, non-killing LMKD protocol endpoint.
++//! Low-memory killer for the Android cell.
+ //!
+-//! Android's activity manager requires a live LMKD control socket even when
+-//! memory pressure policy is delegated to the enclosing Droidloom runtime.
+-//! This endpoint accepts the bounded, fixed-width LMKD control protocol,
+-//! records no process state, never sends a signal, and returns successful
+-//! zero-valued replies for the three synchronous query/notification commands.
++//! The stock lmkd cannot run on a kernel shared with the host, but Android's
++//! activity manager needs its control socket and relies on it to end cached
++//! apps when memory runs out. This program speaks the same fixed-width control
++//! protocol, keeps the importance Android assigns to each app process, and
++//! ends the least important background process when the machine is short of
++//! memory. The previous app, the home app, services in use, and everything
++//! perceptible or visible are never ended here.
++//!
++//! The cell's /proc is read-only, so pressure stall information cannot be
++//! armed as a trigger. Its counters are readable and are sampled instead.
+ 
++use std::cmp::Reverse;
++use std::collections::BTreeMap;
+ use std::env;
++use std::fs;
+ use std::io::{self, Read, Write};
+-use std::os::fd::{FromRawFd, RawFd};
++use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+ use std::os::unix::net::{UnixListener, UnixStream};
++use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+ use std::thread;
+-use std::time::Duration;
++use std::time::{Duration, Instant};
+ 
+ const CONTROL_SOCKET_ENV: &str = "ANDROID_SOCKET_lmkd";
+ const MAX_CONTROL_PACKET_BYTES: usize = 64;
+ const CONTROL_SOCKET_BACKLOG: libc::c_int = 8;
+ 
+-const LMK_GETKILLCNT: u32 = 4;
+-const LMK_UPDATE_PROPS: u32 = 7;
+-const LMK_BOOT_COMPLETED: u32 = 10;
++// lmk_cmd in system/memory/lmkd/include/lmkd.h.
++const LMK_PROCPRIO: i32 = 1;
++const LMK_PROCREMOVE: i32 = 2;
++const LMK_PROCPURGE: i32 = 3;
++const LMK_GETKILLCNT: i32 = 4;
++const LMK_SUBSCRIBE: i32 = 5;
++const LMK_PROCKILL: i32 = 6;
++const LMK_UPDATE_PROPS: i32 = 7;
++const LMK_BOOT_COMPLETED: i32 = 10;
++const LMK_PROCS_PRIO: i32 = 11;
++
++const LMK_ASYNC_EVENT_KILL: i32 = 0;
++/// Words per process in `LMK_PROCS_PRIO`: pid, uid, score, type, lmkd-only.
++const PROCESS_WORDS: usize = 5;
++
++const OOM_SCORE_ADJ_MIN: i32 = -1000;
++const OOM_SCORE_ADJ_MAX: i32 = 1000;
++/// `ProcessList.CACHED_APP_MIN_ADJ`: apps kept only to reopen faster.
++const CACHED_APP_MIN_ADJ: i32 = 900;
++/// One above `ProcessList.PREVIOUS_APP_ADJ`, the stock lmkd's lowest score for
++/// low memory alone. It adds old background services; nothing below is ended.
++const BACKGROUND_MIN_ADJ: i32 = 701;
++
++/// Also the shortest time between two kills.
++const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
++/// How long to wait for an ended process to give its memory back.
++const EXIT_TIMEOUT: Duration = Duration::from_secs(2);
++
++/// Host memory in KiB, from /proc/meminfo.
++#[derive(Clone, Copy)]
++struct Memory {
++    total: u64,
++    available: u64,
++    swap_total: u64,
++    swap_free: u64,
++}
+ 
+-fn reply_for(packet: &[u8]) -> Option<[u8; 8]> {
+-    if packet.len() < 4 || packet.len() > MAX_CONTROL_PACKET_BYTES || packet.len() % 4 != 0 {
++impl Memory {
++    fn parse(meminfo: &str) -> Option<Self> {
++        let field = |name: &str| {
++            meminfo.lines().find_map(|line| {
++                let value = line.strip_prefix(name)?.strip_prefix(':')?;
++                value.split_ascii_whitespace().next()?.parse().ok()
++            })
++        };
++        Some(Self {
++            total: field("MemTotal")?,
++            available: field("MemAvailable")?,
++            swap_total: field("SwapTotal")?,
++            swap_free: field("SwapFree")?,
++        })
++    }
++}
++
++/// Microseconds in which some, or all, runnable tasks waited for memory.
++#[derive(Clone, Copy)]
++struct Stall {
++    some: u64,
++    full: u64,
++}
++
++impl Stall {
++    fn parse(pressure: &str) -> Option<Self> {
++        let total = |kind: &str| {
++            pressure.lines().find_map(|line| {
++                line.strip_prefix(kind)?
++                    .split_once(" total=")?
++                    .1
++                    .parse()
++                    .ok()
++            })
++        };
++        Some(Self {
++            some: total("some")?,
++            full: total("full")?,
++        })
++    }
++
++    /// Percentages of the time since `earlier`.
++    fn since(self, earlier: Self, elapsed: Duration) -> Self {
++        let elapsed = u64::try_from(elapsed.as_micros())
++            .unwrap_or(u64::MAX)
++            .max(1);
++        Self {
++            some: self.some.saturating_sub(earlier.some).saturating_mul(100) / elapsed,
++            full: self.full.saturating_sub(earlier.full).saturating_mul(100) / elapsed,
++        }
++    }
++}
++
++/// The lowest score that may be ended now, or `None` while memory suffices.
++///
++/// `stall` holds percentages, or `None` on a kernel without PSI.
++fn kill_floor(memory: Memory, stall: Option<Stall>) -> Option<i32> {
++    // A share of RAM is a sensible reserve only up to a point.
++    let scale = memory.total.min(8 * 1024 * 1024);
++    let below = |percent: u64| memory.available < scale * percent / 100;
++    let swap_low = memory.swap_total > 0 && memory.swap_free < memory.swap_total / 10;
++
++    if below(5) {
++        return Some(BACKGROUND_MIN_ADJ);
++    }
++    // Full swap alone is no shortage, nor is a stall while memory is plentiful:
++    // one cgroup reaching its own limit stalls too.
++    if !(below(15) || swap_low && below(30)) {
+         return None;
+     }
+-    let command = u32::from_be_bytes(packet[..4].try_into().expect("checked command width"));
+-    matches!(
+-        (command, packet.len()),
+-        (LMK_GETKILLCNT, 12) | (LMK_UPDATE_PROPS | LMK_BOOT_COMPLETED, 4)
+-    )
+-    .then(|| {
+-        [command.to_be_bytes(), 0_u32.to_be_bytes()]
+-            .concat()
+-            .try_into()
+-            .unwrap()
+-    })
++    match stall {
++        Some(stall) if stall.full >= 10 => Some(BACKGROUND_MIN_ADJ),
++        Some(stall) if stall.some >= 7 => Some(CACHED_APP_MIN_ADJ),
++        Some(_) => None,
++        None => below(10).then_some(CACHED_APP_MIN_ADJ),
++    }
++}
++
++struct Process {
++    /// Pins the process, so that a reused pid is never signalled.
++    pidfd: OwnedFd,
++    uid: i32,
++    score: i32,
++    /// The connection that registered it.
++    client: u64,
++    /// Orders equal scores by when they were assigned.
++    order: u64,
++}
++
++#[derive(Default)]
++struct Registry {
++    processes: BTreeMap<i32, Process>,
++    kill_listeners: BTreeMap<u64, UnixStream>,
++    kills: BTreeMap<i32, i32>,
++    next_order: u64,
++}
++
++impl Registry {
++    /// Applies one packet and returns the result to reply with, if any.
++    fn handle(&mut self, client: u64, stream: &UnixStream, packet: &[u8]) -> Option<i32> {
++        if packet.len() > MAX_CONTROL_PACKET_BYTES || packet.len() % 4 != 0 {
++            return None;
++        }
++        let words: Vec<i32> = packet
++            .chunks_exact(4)
++            .map(|word| i32::from_be_bytes([word[0], word[1], word[2], word[3]]))
++            .collect();
++        let (&command, arguments) = words.split_first()?;
++        match (command, arguments) {
++            (LMK_PROCPRIO, [pid, uid, score] | [pid, uid, score, _] | [pid, uid, score, _, _]) => {
++                self.set_priority(client, *pid, *uid, *score);
++            }
++            (LMK_PROCS_PRIO, processes) if processes.len() % PROCESS_WORDS == 0 => {
++                for process in processes.chunks_exact(PROCESS_WORDS) {
++                    self.set_priority(client, process[0], process[1], process[2]);
++                }
++            }
++            (LMK_PROCREMOVE, [pid]) => {
++                if self
++                    .processes
++                    .get(pid)
++                    .is_some_and(|process| process.client == client)
++                {
++                    self.processes.remove(pid);
++                }
++            }
++            (LMK_PROCPURGE, []) => self.purge(client),
++            (LMK_GETKILLCNT, [min, max]) => return Some(self.kill_count(*min, *max)),
++            (LMK_SUBSCRIBE, [LMK_ASYNC_EVENT_KILL]) => match stream.try_clone() {
++                Ok(stream) => {
++                    self.kill_listeners.insert(client, stream);
++                }
++                Err(error) => eprintln!("Droidloom LMKD kill events unavailable: {error}"),
++            },
++            (LMK_UPDATE_PROPS | LMK_BOOT_COMPLETED, []) => return Some(0),
++            _ => {}
++        }
++        None
++    }
++
++    fn set_priority(&mut self, client: u64, pid: i32, uid: i32, score: i32) {
++        if pid <= 1 || !(OOM_SCORE_ADJ_MIN..=OOM_SCORE_ADJ_MAX).contains(&score) {
++            return;
++        }
++        self.next_order += 1;
++        let order = self.next_order;
++        if let Some(process) = self.processes.get_mut(&pid) {
++            if process.client != client {
++                return;
++            }
++            if process.uid == uid && !exited(&process.pidfd, Duration::ZERO) {
++                process.score = score;
++                process.order = order;
++                return;
++            }
++        }
++        // Without a pidfd the process is gone or cannot be ended safely.
++        self.processes.remove(&pid);
++        if let Ok(pidfd) = open_pidfd(pid) {
++            self.processes.insert(
++                pid,
++                Process {
++                    pidfd,
++                    uid,
++                    score,
++                    client,
++                    order,
++                },
++            );
++        }
++    }
++
++    fn purge(&mut self, client: u64) {
++        self.processes.retain(|_, process| process.client != client);
++    }
++
++    /// Scores from a closed connection are no longer kept up to date.
++    fn disconnect(&mut self, client: u64) {
++        self.purge(client);
++        self.kill_listeners.remove(&client);
++    }
++
++    fn kill_count(&self, min: i32, max: i32) -> i32 {
++        if min > max {
++            0
++        } else if min > OOM_SCORE_ADJ_MAX {
++            self.kills.values().sum()
++        } else {
++            self.kills.range(min..=max).map(|(_, count)| count).sum()
++        }
++    }
++
++    /// Ends the least important process scored `floor` or higher, the longest
++    /// so scored first, and returns its pidfd.
++    fn kill_one(&mut self, floor: i32) -> Option<OwnedFd> {
++        loop {
++            let pid = self
++                .processes
++                .iter()
++                .filter(|(_, process)| process.score >= floor)
++                .max_by_key(|(_, process)| (process.score, Reverse(process.order)))
++                .map(|(pid, _)| *pid)?;
++            // Forget it even if it cannot be ended, to go on to the next.
++            let process = self.processes.remove(&pid)?;
++            let Some(status) = fs::read_to_string(format!("/proc/{pid}/status"))
++                .ok()
++                .and_then(|status| Status::parse(&status))
++            else {
++                continue;
++            };
++            if status.tgid != pid || status.uid != process.uid {
++                eprintln!("Droidloom LMKD: pid {pid} is not the registered process");
++                continue;
++            }
++            if let Err(error) = kill(&process.pidfd) {
++                eprintln!("Droidloom LMKD: kill {pid}: {error}");
++                continue;
++            }
++            eprintln!(
++                "Droidloom LMKD: ended {} ({pid}), uid {}, score {}, {} KiB, to free memory",
++                status.name, process.uid, process.score, status.resident
++            );
++            *self.kills.entry(process.score).or_default() += 1;
++            self.announce_kill(pid, process.uid, status.resident);
++            return Some(process.pidfd);
++        }
++    }
++
++    fn announce_kill(&self, pid: i32, uid: i32, resident: i32) {
++        let packet = [LMK_PROCKILL, pid, uid, resident]
++            .map(i32::to_be_bytes)
++            .concat();
++        for stream in self.kill_listeners.values() {
++            // Never wait for a listener that may itself wait for this lock.
++            unsafe {
++                libc::send(
++                    stream.as_raw_fd(),
++                    packet.as_ptr().cast(),
++                    packet.len(),
++                    libc::MSG_DONTWAIT,
++                );
++            }
++        }
++    }
++}
++
++struct Status {
++    name: String,
++    tgid: i32,
++    uid: i32,
++    resident: i32,
++}
++
++impl Status {
++    /// `None` for a process that has already given up its memory.
++    fn parse(status: &str) -> Option<Self> {
++        let field = |name: &str| {
++            status
++                .lines()
++                .find_map(|line| line.strip_prefix(name)?.split_ascii_whitespace().next())
++        };
++        Some(Self {
++            name: field("Name:").unwrap_or_default().to_owned(),
++            tgid: field("Tgid:")?.parse().ok()?,
++            uid: field("Uid:")?.parse().ok()?,
++            resident: field("VmRSS:")?.parse().ok()?,
++        })
++    }
++}
++
++fn open_pidfd(pid: i32) -> io::Result<OwnedFd> {
++    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
++    match RawFd::try_from(fd) {
++        // The kernel just returned this descriptor to us alone.
++        Ok(fd) if fd >= 0 => Ok(unsafe { OwnedFd::from_raw_fd(fd) }),
++        _ => Err(io::Error::last_os_error()),
++    }
++}
++
++fn kill(pidfd: &OwnedFd) -> io::Result<()> {
++    let result = unsafe {
++        libc::syscall(
++            libc::SYS_pidfd_send_signal,
++            pidfd.as_raw_fd(),
++            libc::SIGKILL,
++            std::ptr::null::<libc::siginfo_t>(),
++            0,
++        )
++    };
++    if result == 0 {
++        Ok(())
++    } else {
++        Err(io::Error::last_os_error())
++    }
++}
++
++/// Whether the process exits within `timeout`. Its memory is free by then.
++fn exited(pidfd: &OwnedFd, timeout: Duration) -> bool {
++    let mut descriptor = libc::pollfd {
++        fd: pidfd.as_raw_fd(),
++        events: libc::POLLIN,
++        revents: 0,
++    };
++    let timeout = libc::c_int::try_from(timeout.as_millis()).unwrap_or(libc::c_int::MAX);
++    unsafe { libc::poll(&raw mut descriptor, 1, timeout) == 1 }
++}
++
++fn lock(registry: &Mutex<Registry>) -> MutexGuard<'_, Registry> {
++    registry.lock().unwrap_or_else(PoisonError::into_inner)
++}
++
++fn read_stall() -> Option<(Stall, Instant)> {
++    let pressure = fs::read_to_string("/proc/pressure/memory").ok()?;
++    Some((Stall::parse(&pressure)?, Instant::now()))
++}
++
++fn watch_memory(registry: &Mutex<Registry>) {
++    let mut earlier = read_stall();
++    if earlier.is_none() {
++        eprintln!("Droidloom LMKD: no memory pressure information, using free memory alone");
++    }
++    loop {
++        thread::sleep(SAMPLE_INTERVAL);
++        let now = read_stall();
++        let stall = now
++            .zip(earlier)
++            .map(|((now, at), (earlier, then))| now.since(earlier, at.duration_since(then)));
++        earlier = now;
++        let Some(memory) = fs::read_to_string("/proc/meminfo")
++            .ok()
++            .and_then(|meminfo| Memory::parse(&meminfo))
++        else {
++            continue;
++        };
++        let Some(floor) = kill_floor(memory, stall) else {
++            continue;
++        };
++        let killed = lock(registry).kill_one(floor);
++        if let Some(pidfd) = killed {
++            exited(&pidfd, EXIT_TIMEOUT);
++            // Judge the next sample without the stall that led to this kill.
++            earlier = read_stall();
++        }
++    }
+ }
+ 
+-fn serve_client(mut client: UnixStream) -> io::Result<()> {
++fn serve_client(registry: &Mutex<Registry>, id: u64, client: &mut UnixStream) -> io::Result<()> {
+     let mut packet = [0_u8; MAX_CONTROL_PACKET_BYTES];
+     loop {
+         let length = match client.read(&mut packet) {
+@@ -47,7 +418,11 @@ fn serve_client(mut client: UnixStream) -> io::Result<()> {
+             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+             Err(error) => return Err(error),
+         };
+-        if let Some(reply) = reply_for(&packet[..length]) {
++        let result = lock(registry).handle(id, client, &packet[..length]);
++        if let Some(result) = result {
++            let mut reply = [0; 8];
++            reply[..4].copy_from_slice(&packet[..4]);
++            reply[4..].copy_from_slice(&result.to_be_bytes());
+             client.write_all(&reply)?;
+         }
+     }
+@@ -85,13 +460,32 @@ fn main() {
+     }
+ 
+     let listener = inherited_listener().unwrap_or_else(|error| panic!("LMKD socket: {error}"));
++
++    // Waiting for its own pages to be swapped in would delay every kill.
++    let lock_flags = libc::MCL_CURRENT | libc::MCL_FUTURE | libc::MCL_ONFAULT;
++    if unsafe { libc::mlockall(lock_flags) } != 0 {
++        eprintln!(
++            "Droidloom LMKD: lock memory: {}",
++            io::Error::last_os_error()
++        );
++    }
++
++    let registry = Arc::new(Mutex::new(Registry::default()));
++    let watched = Arc::clone(&registry);
++    thread::spawn(move || watch_memory(&watched));
++
++    let mut next_client = 0;
+     loop {
+         match listener.accept() {
+-            Ok((client, _)) => {
++            Ok((mut client, _)) => {
++                next_client += 1;
++                let id = next_client;
++                let registry = Arc::clone(&registry);
+                 thread::spawn(move || {
+-                    if let Err(error) = serve_client(client) {
++                    if let Err(error) = serve_client(&registry, id, &mut client) {
+                         eprintln!("Droidloom LMKD client disconnected: {error}");
+                     }
++                    lock(&registry).disconnect(id);
+                 });
+             }
+             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+@@ -109,30 +503,304 @@ fn main() {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    use std::process::{Child, Command};
++
++    const AMPLE: Stall = Stall { some: 0, full: 0 };
++    const GIB: u64 = 1024 * 1024;
++
++    /// A process that only waits to be ended.
++    struct App(Child);
++
++    impl App {
++        fn start() -> Self {
++            Self(Command::new("sleep").arg("60").spawn().unwrap())
++        }
++
++        fn pid(&self) -> i32 {
++            i32::try_from(self.0.id()).unwrap()
++        }
++
++        fn running(&mut self) -> bool {
++            self.0.try_wait().unwrap().is_none()
++        }
++    }
++
++    impl Drop for App {
++        fn drop(&mut self) {
++            let _ = self.0.kill();
++            let _ = self.0.wait();
++        }
++    }
++
++    fn own_uid() -> i32 {
++        i32::try_from(unsafe { libc::getuid() }).unwrap()
++    }
++
++    fn packet(words: &[i32]) -> Vec<u8> {
++        words.iter().flat_map(|word| word.to_be_bytes()).collect()
++    }
++
++    fn send(registry: &mut Registry, client: u64, words: &[i32]) -> Option<i32> {
++        let (stream, _) = UnixStream::pair().unwrap();
++        registry.handle(client, &stream, &packet(words))
++    }
++
++    fn register(registry: &mut Registry, app: &App, score: i32) {
++        send(
++            registry,
++            1,
++            &[LMK_PROCPRIO, app.pid(), own_uid(), score, 0, 0],
++        );
++    }
++
++    fn kill_and_wait(registry: &mut Registry, floor: i32) -> bool {
++        registry
++            .kill_one(floor)
++            .is_some_and(|pidfd| exited(&pidfd, EXIT_TIMEOUT))
++    }
++
++    /// The tablet's 5.4 GiB with 2.7 GiB swap.
++    fn tablet(available: u64, swap_free: u64) -> Memory {
++        Memory {
++            total: GIB * 54 / 10,
++            available,
++            swap_total: GIB * 27 / 10,
++            swap_free,
++        }
++    }
+ 
+     #[test]
+-    fn synchronous_commands_receive_zero_success() {
+-        for command in [LMK_GETKILLCNT, LMK_UPDATE_PROPS, LMK_BOOT_COMPLETED] {
+-            let mut request = command.to_be_bytes().to_vec();
+-            if command == LMK_GETKILLCNT {
+-                request.extend_from_slice(&[0; 8]);
+-            }
+-            assert_eq!(
+-                reply_for(&request),
+-                Some(
+-                    [command.to_be_bytes(), 0_u32.to_be_bytes()]
+-                        .concat()
+-                        .try_into()
+-                        .unwrap()
+-                )
+-            );
++    fn synchronous_commands_are_answered() {
++        let mut registry = Registry::default();
++        assert_eq!(
++            send(&mut registry, 1, &[LMK_GETKILLCNT, 1001, 1001]),
++            Some(0)
++        );
++        assert_eq!(send(&mut registry, 1, &[LMK_UPDATE_PROPS]), Some(0));
++        assert_eq!(send(&mut registry, 1, &[LMK_BOOT_COMPLETED]), Some(0));
++    }
++
++    #[test]
++    fn asynchronous_and_malformed_packets_are_not_answered() {
++        let mut registry = Registry::default();
++        let (stream, _peer) = UnixStream::pair().unwrap();
++        for words in [
++            vec![0, 18_432, 0],
++            vec![LMK_PROCPRIO],
++            vec![LMK_PROCS_PRIO, 1, 2, 3],
++            vec![LMK_GETKILLCNT],
++            vec![LMK_UPDATE_PROPS, 0],
++            vec![99],
++        ] {
++            assert_eq!(send(&mut registry, 1, &words), None);
++        }
++        for bytes in [&[][..], &[0, 0, 0], &[0; MAX_CONTROL_PACKET_BYTES + 4]] {
++            assert_eq!(registry.handle(1, &stream, bytes), None);
++        }
++        assert!(registry.processes.is_empty());
++    }
++
++    #[test]
++    fn single_and_batched_scores_are_kept_until_removed() {
++        let apps = [App::start(), App::start(), App::start()];
++        let mut registry = Registry::default();
++        let mut batch = vec![LMK_PROCS_PRIO];
++        for (app, score) in apps.iter().zip([0, 700, 950]) {
++            batch.extend([app.pid(), own_uid(), score, 0, 0]);
+         }
++        assert_eq!(packet(&batch).len(), MAX_CONTROL_PACKET_BYTES);
++        send(&mut registry, 1, &batch);
++        register(&mut registry, &apps[0], 910);
++        let scores = apps.each_ref().map(|app| {
++            registry
++                .processes
++                .get(&app.pid())
++                .map(|process| process.score)
++        });
++        assert_eq!(scores, [Some(910), Some(700), Some(950)]);
++
++        send(&mut registry, 1, &[LMK_PROCREMOVE, apps[0].pid()]);
++        assert_eq!(registry.processes.len(), 2);
++        send(&mut registry, 1, &[LMK_PROCPURGE]);
++        assert!(registry.processes.is_empty());
++    }
++
++    #[test]
++    fn a_connection_changes_only_its_own_processes() {
++        let app = App::start();
++        let mut registry = Registry::default();
++        register(&mut registry, &app, 0);
++        send(&mut registry, 2, &[LMK_PROCPRIO, app.pid(), own_uid(), 999]);
++        send(&mut registry, 2, &[LMK_PROCREMOVE, app.pid()]);
++        send(&mut registry, 2, &[LMK_PROCPURGE]);
++        assert_eq!(registry.processes[&app.pid()].score, 0);
++        registry.disconnect(1);
++        assert!(registry.processes.is_empty());
++    }
++
++    #[test]
++    fn unusable_registrations_are_ignored() {
++        let app = App::start();
++        let mut registry = Registry::default();
++        for (pid, score) in [(0, 950), (-1, 950), (1, 950), (app.pid(), 1001)] {
++            send(&mut registry, 1, &[LMK_PROCPRIO, pid, own_uid(), score]);
++        }
++        assert!(registry.processes.is_empty());
++    }
++
++    #[test]
++    fn the_least_important_and_longest_cached_process_goes_first() {
++        let mut apps = [App::start(), App::start(), App::start(), App::start()];
++        let mut registry = Registry::default();
++        for (app, score) in apps.iter().zip([900, 950, 950, 800]) {
++            register(&mut registry, app, score);
++        }
++        for expected in [
++            [true, false, true, true],
++            [true, false, false, true],
++            [false, false, false, true],
++        ] {
++            assert!(kill_and_wait(&mut registry, CACHED_APP_MIN_ADJ));
++            assert_eq!(apps.each_mut().map(App::running), expected);
++        }
++        assert!(!kill_and_wait(&mut registry, CACHED_APP_MIN_ADJ));
++        assert!(kill_and_wait(&mut registry, BACKGROUND_MIN_ADJ));
++        assert_eq!(send(&mut registry, 1, &[LMK_GETKILLCNT, 900, 999]), Some(3));
++        assert_eq!(
++            send(&mut registry, 1, &[LMK_GETKILLCNT, 1001, 1001]),
++            Some(4)
++        );
++        assert_eq!(send(&mut registry, 1, &[LMK_GETKILLCNT, 0, 700]), Some(0));
++    }
++
++    #[test]
++    fn apps_in_use_are_never_ended() {
++        let mut apps = [App::start(), App::start(), App::start()];
++        let mut registry = Registry::default();
++        for (app, score) in apps.iter().zip([-900, 0, 700]) {
++            register(&mut registry, app, score);
++        }
++        assert!(registry.kill_one(BACKGROUND_MIN_ADJ).is_none());
++        assert!(apps.iter_mut().all(App::running));
++    }
++
++    #[test]
++    fn another_users_process_is_not_ended() {
++        let mut app = App::start();
++        let mut registry = Registry::default();
++        send(
++            &mut registry,
++            1,
++            &[LMK_PROCPRIO, app.pid(), own_uid() + 1, 950],
++        );
++        assert!(registry.kill_one(CACHED_APP_MIN_ADJ).is_none());
++        assert!(app.running());
++    }
++
++    #[test]
++    fn an_exited_process_is_passed_over() {
++        let mut gone = App::start();
++        let mut cached = App::start();
++        let mut registry = Registry::default();
++        register(&mut registry, &gone, 999);
++        register(&mut registry, &cached, 900);
++        gone.0.kill().unwrap();
++        gone.0.wait().unwrap();
++        assert!(kill_and_wait(&mut registry, CACHED_APP_MIN_ADJ));
++        assert!(!cached.running());
++    }
++
++    #[test]
++    fn a_kill_is_reported_to_subscribers() {
++        let app = App::start();
++        let mut registry = Registry::default();
++        let (stream, mut peer) = UnixStream::pair().unwrap();
++        registry.handle(1, &stream, &packet(&[LMK_SUBSCRIBE, LMK_ASYNC_EVENT_KILL]));
++        register(&mut registry, &app, 950);
++        assert!(kill_and_wait(&mut registry, CACHED_APP_MIN_ADJ));
++        let mut event = [0; 16];
++        peer.read_exact(&mut event).unwrap();
++        assert_eq!(event[..12], packet(&[LMK_PROCKILL, app.pid(), own_uid()]));
++        assert!(i32::from_be_bytes(event[12..].try_into().unwrap()) > 0);
++    }
++
++    #[test]
++    fn a_shortage_needs_both_little_memory_and_a_stall() {
++        let some = |some| Stall { some, full: 0 };
++        // Swap nearly full, but a fifth of RAM is available and nothing waits.
++        let full_swap = tablet(GIB * 11 / 10, GIB / 10);
++        assert_eq!(kill_floor(full_swap, Some(AMPLE)), None);
++        assert_eq!(kill_floor(full_swap, Some(some(6))), None);
++        assert_eq!(
++            kill_floor(full_swap, Some(some(7))),
++            Some(CACHED_APP_MIN_ADJ)
++        );
++        let stalled = Stall { some: 40, full: 10 };
++        assert_eq!(
++            kill_floor(full_swap, Some(stalled)),
++            Some(BACKGROUND_MIN_ADJ)
++        );
++        assert_eq!(kill_floor(tablet(3 * GIB, 0), Some(stalled)), None);
++        assert_eq!(
++            kill_floor(tablet(GIB * 11 / 10, 2 * GIB), Some(stalled)),
++            None
++        );
++        assert_eq!(
++            kill_floor(tablet(GIB / 2, 2 * GIB), Some(some(7))),
++            Some(CACHED_APP_MIN_ADJ)
++        );
++    }
++
++    #[test]
++    fn nearly_exhausted_memory_needs_no_stall() {
++        let exhausted = tablet(GIB / 4, 2 * GIB);
++        assert_eq!(kill_floor(exhausted, Some(AMPLE)), Some(BACKGROUND_MIN_ADJ));
++        assert_eq!(kill_floor(exhausted, None), Some(BACKGROUND_MIN_ADJ));
+     }
+ 
+     #[test]
+-    fn asynchronous_commands_and_malformed_packets_receive_no_reply() {
+-        assert_eq!(reply_for(&1_u32.to_be_bytes()), None);
+-        assert_eq!(reply_for(&[0, 0, 0]), None);
+-        assert_eq!(reply_for(&[0; MAX_CONTROL_PACKET_BYTES + 4]), None);
++    fn without_pressure_information_free_memory_decides() {
++        assert_eq!(
++            kill_floor(tablet(GIB / 2, 0), None),
++            Some(CACHED_APP_MIN_ADJ)
++        );
++        assert_eq!(kill_floor(tablet(GIB * 11 / 10, 0), None), None);
++    }
++
++    #[test]
++    fn a_large_machine_keeps_no_oversized_reserve() {
++        let memory = Memory {
++            total: 64 * GIB,
++            available: 2 * GIB,
++            swap_total: 0,
++            swap_free: 0,
++        };
++        assert_eq!(kill_floor(memory, None), None);
++    }
++
++    #[test]
++    fn kernel_files_are_parsed() {
++        let memory = Memory::parse(
++            "MemTotal:        5662310 kB\nMemFree:          180224 kB\n\
++             MemAvailable:    1153433 kB\nSwapCached:       10000 kB\n\
++             SwapTotal:       2831152 kB\nSwapFree:          91136 kB\n",
++        )
++        .unwrap();
++        assert_eq!(memory.total, 5_662_310);
++        assert_eq!(memory.available, 1_153_433);
++        assert_eq!(memory.swap_total, 2_831_152);
++        assert_eq!(memory.swap_free, 91_136);
++        assert!(Memory::parse("MemTotal: 1 kB\n").is_none());
++
++        let parse = |some, full| {
++            Stall::parse(&format!(
++                "some avg10=0.00 avg60=0.00 avg300=0.00 total={some}\n\
++                 full avg10=0.00 avg60=0.00 avg300=0.00 total={full}\n"
++            ))
++            .unwrap()
++        };
++        let stall = parse(1_150_000, 520_000).since(parse(1_000_000, 500_000), SAMPLE_INTERVAL);
++        assert_eq!((stall.some, stall.full), (15, 2));
++        assert!(Stall::parse("").is_none());
+     }
+ }
+diff --git a/android/lmkd-compat/lmkd-first-pixels.rc b/android/lmkd-compat/lmkd-first-pixels.rc
+index c04a357..ecc2e0a 100644
+--- a/android/lmkd-compat/lmkd-first-pixels.rc
++++ b/android/lmkd-compat/lmkd-first-pixels.rc
+@@ -3,9 +3,9 @@
+ # The stock Android 17 lmkd exits in libmemevents while entering a shared-kernel
+ # cell. ActivityManager synchronously waits for its control socket while holding
+ # the global activity lock, so leaving the socket disconnected makes every app
+-# process time out during attach. The narrow Rust endpoint drains process-score
+-# updates and returns zero/success for synchronous commands, but never kills a
+-# process. Production memory policy remains owned by the enclosing runtime.
++# process time out during attach. The narrow Rust replacement serves that socket
++# and ends cached and old background apps when the machine runs short of memory.
++# It polls the pressure counters, because the cell's /proc is read-only.
+ 
+ service lmkd /system/bin/lmkd
+     class core
+diff --git a/docs/native-app-integration.md b/docs/native-app-integration.md
+index 303895d..5563254 100644
+--- a/docs/native-app-integration.md
++++ b/docs/native-app-integration.md
+@@ -663,15 +663,15 @@ processes under the same desktop identity in task management where the desktop
+ supports it. Report shared runtime overhead separately and handle shared-UID or
+ shared-service cases honestly.
+ 
+-**Deferred:** replace the development LMKD compatibility endpoint with an Android
+-memory policy informed by the cell's real host budget and pressure. This is a
+-memory-pressure correctness task, separate from the runtime optimizations above;
+-preserve normal Android multitasking and avoid artificially tight app limits.
+-Coordinate process
+-importance, foreground audio, visible tasks and host limits so pressure relief
+-does not treat every Android app as an indistinguishable background workload.
+-This needs measured behavior under pressure, not just a service that acknowledges
+-requests.
++The cell's lmkd (`android/lmkd-compat`) keeps the importance Android gives each
++app process. When available memory is low and tasks stall waiting for it, or
++when memory is nearly exhausted, it ends the least important process, at most one
++a second: cached apps first, then old background services. The previous app, the
++home app, active services, and audible or visible apps are never ended.
++
++**Deferred:** tune those thresholds with measured behavior under pressure, and
++inform them with the cell's host budget once it has one. Preserve normal Android
++multitasking and avoid artificially tight app limits.
+ 
+ Make background operation an explicit host policy. Apps allowed to receive push,
+ play audio or perform work may keep the shared runtime available; closing the
+diff --git a/packaging/compat/lmkd.rc b/packaging/compat/lmkd.rc
+index c04a357..ecc2e0a 100644
+--- a/packaging/compat/lmkd.rc
++++ b/packaging/compat/lmkd.rc
+@@ -3,9 +3,9 @@
+ # The stock Android 17 lmkd exits in libmemevents while entering a shared-kernel
+ # cell. ActivityManager synchronously waits for its control socket while holding
+ # the global activity lock, so leaving the socket disconnected makes every app
+-# process time out during attach. The narrow Rust endpoint drains process-score
+-# updates and returns zero/success for synchronous commands, but never kills a
+-# process. Production memory policy remains owned by the enclosing runtime.
++# process time out during attach. The narrow Rust replacement serves that socket
++# and ends cached and old background apps when the machine runs short of memory.
++# It polls the pressure counters, because the cell's /proc is read-only.
+ 
+ service lmkd /system/bin/lmkd
+     class core
