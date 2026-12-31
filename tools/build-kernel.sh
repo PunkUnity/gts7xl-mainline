@@ -233,8 +233,8 @@ python3 -I "$REPO/tools/module-repo.py" files "$W/tapwake" "$P/extra" gts7xl-tap
 say "6/6 Look at the result"
 python3 -I "$REPO/tools/check-boot-img.py" "$W/boot.img" "$K" "$O/arch/arm64/boot/dts/$DTB" "$O/usr/initramfs_data.cpio" || stop "the boot image is not right"
 # The sleep hook belongs to the sleep patches: install-kernel.sh puts it in place
-(cd "$P" && rm -f gts7xl.db && cp "$REPO"/tools/{install-kernel,sleep-test}.sh "$REPO/rootfs/overlay/usr/lib/systemd/system-sleep/gts7xl-sleep" . &&
-	sha256sum -- *.pkg.tar.gz extra/*.pkg.tar.gz install-kernel.sh sleep-test.sh gts7xl-sleep > SHA256SUMS)
+(cd "$P" && rm -f gts7xl.db && cp "$REPO"/tools/{install-kernel,sleep-test,crash-report}.sh "$REPO/rootfs/overlay/usr/lib/systemd/system-sleep/gts7xl-sleep" . &&
+	sha256sum -- *.pkg.tar.gz extra/*.pkg.tar.gz install-kernel.sh sleep-test.sh crash-report.sh gts7xl-sleep > SHA256SUMS)
 ok "$(cd "$P" && ls linux-gts7xl-*.pkg.tar.gz), $(du -h "$P"/linux-gts7xl-*.pkg.tar.gz | cut -f1)"
 [ -n "$T" ] || { printf "\n${cG}BUILD-PASSED${cN}\n"'The packages are in %s\n' "$P"; exit 0; }
 
