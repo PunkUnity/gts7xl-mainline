@@ -4,6 +4,24 @@ Dated findings, newest first. JeyKul's notes are in [NOTES.md](../NOTES.md).
 
 The patches named 0108 to 0200 here are 0508 to 0600 since 2026-12-30: add 400. 0107 kept its number. Before that day this fork stood on JeyKul's work of 2026-12-06, so some entries describe problems that JeyKul has solved since: sleep, the OLED supply, the fingerprint reader.
 
+## 2026-12-30: two more resets with Metalstorm, and what build 7 does about it
+
+Resets 6 and 7, both on build 5, both in DroidLoom: after 4 hours, 9 minutes after the GPU had hung in the game and was restarted (`hangcheck detected gpu lockup rb 0`), and after 64 minutes in the middle of a match, on battery, with no message at all. The power chip says the same every time: a warm reset by PS_HOLD, no undervoltage, no heat, no fault. It comes within seconds of the last log line. So the SoC's firmware resets the tablet. Waydroid is not the cause.
+
+JeyKul's series has nothing for this. 0118 was the same kind of fault (memory that belongs to the ADSP was handed out), but v7.4 has that fix, so builds 1 to 6 had it too.
+
+What was found wrong, and is different now:
+
+- **The guard against stray device access was off.** `arm-smmu.disable_bypass=0` stands on the command line since the first bring-up commit (c40edf1), without a reason. A device that uses a stream nobody has set up then reaches memory directly, with its own addresses taken for physical ones. If that is memory of the firmware, the SoC resets. Samsung's kernel has the guard on (`static bool disable_bypass = true`), Linux has it on by default, and tarpediem's port runs this tablet with it on: storage, GPU, Wi-Fi, sound, Waydroid. It is on now. Such an access is stopped and named in the kernel log ("Blocked unknown Stream ID").
+- **0586 did not work for the hypervisor's heap.** The boot loader adds its own node for it, `uh_heap_region`, 20 MB at 0xb0400000, without "no-map". It comes first, so our 24 MB were refused. The 20 MB were reserved but stayed mapped, the last 4 MB were ordinary memory. The 24 MB come from the running stock systems of two other tablets, so the 4 MB may well be free on this one. 0601 leaves the boot loader's region unmapped, whatever its size is, and stays away from the 4 MB.
+- **Nobody asked the boot loader to write down the reason.** 0602 sets the mark that Samsung's kernel sets at its start. After the next reset `tools/crash-report.sh` shows the record in the partition "debug".
+
+First start on the tablet on 2026-12-30: the guard is on and stopped nothing, both parts of the hypervisor's heap are unmapped. The only warnings are the known ones of the display clock and the boot protocol.
+
+Not proven that one of them is the cause. What would show it: hours of the game without a reset, or a "Blocked unknown Stream" line where a reset would have been. If the tablet still resets, the record has to say who did it.
+
+Still open: since build 6 the kernel drops the bus votes of the boot loader after 10 seconds (`fw_devlink.sync_state=timeout`), and 0533 asks for memory speed for the GPU. Another port saw resets when only the memory buses were fast. Not seen here: resets 1 to 7 happened with all buses at their maximum.
+
 ## 2026-12-30: onto JeyKul's newest version (build 6)
 
 Until now this fork stood on JeyKul's work of 2026-12-06. Now it stands on 85df7df of 2026-12-29. Of our 93 patches two needed hands: 0580 (pwrkey: without JeyKul's `report_wake_press`, which is only in `linux-patches/android/` now) and 0582 (panel: our lock now also covers JeyKul's high brightness mode).
@@ -49,7 +67,7 @@ Not taken:
 
 **A dead picture that is no freeze.** The controller's Start button in Metalstorm's hangar seemed to freeze the game. In Android's log the button is a normal `KEYCODE_BUTTON_START`, and in the same moment comes `moveTaskToBack` for the game: it was in the background and paused. Who asked for that is not in the log. DroidLoom does not tell its window that the app is gone, so the last picture stays and touches do nothing. `droidloomctl launch PACKAGE` brings the same game back.
 
-**Still open:** the five resets with Metalstorm in Waydroid, see the next entry. They had no lack of memory. No reset in DroidLoom so far.
+**Still open:** the five resets with Metalstorm in Waydroid (seven since 2026-12-30, see there). They had no lack of memory. No reset in DroidLoom so far.
 
 ## 2026-12-26: build 5: the graphics lock-up, and the zap shader out of the kernel's memory
 

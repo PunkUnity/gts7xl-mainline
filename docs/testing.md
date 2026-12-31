@@ -41,7 +41,15 @@ Steps 1 to 4 passed on v7.4 (2026-12-23). Not run on v7.4 yet:
 8. Direct charging: a PPS charger, battery below 80 %.
 9. A picture and sound over HDMI, through a hub with its own charger.
 
-## Build 6 (not run on the tablet yet)
+## Build 7 (runs since 2026-12-30)
+
+Made for the resets with Metalstorm. After the first start: `sudo bash gts7xl-kernel/install-kernel.sh after`. It must say "memory guard for devices: on, stopped so far: 0" and "2 of 2 parts fenced off". It did on the first start, with all three DSPs, 12 sensors, 4 speakers and Wi-Fi running and no failed service.
+
+1. Everything that moves data by itself, because the guard is on for the first time: storage, Wi-Fi, Bluetooth, sound, USB, the video decoder, the camera.
+2. Play Metalstorm. If the tablet restarts by itself, do not restart it again: `sudo bash gts7xl-kernel/crash-report.sh`.
+3. The list of build 6.
+
+## Build 6 (runs since 2026-12-30)
 
 The first build on JeyKul's version of 2026-12-29. What is new on this tablet, most important first:
 
