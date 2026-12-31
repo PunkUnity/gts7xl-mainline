@@ -1,0 +1,164 @@
+From 6342333b53fa5562534ec52198ab905ff0d90131 Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 01:42:01 +0000
+Subject: [PATCH 602/602] soc: qcom: Let Samsung's boot loader record why the
+ SoC was reset
+
+When TrustZone resets the SoC, for an access that it does not allow for
+example, nothing is left in the kernel log. Samsung's boot loader knows
+the reason and writes it to the partition "debug", but only for a system
+that has put a mark into IMEM and has not taken it back. The stock kernel
+does that in sec_debug_init() and on every clean restart.
+
+Do the same. It needs qcom_scm.download_mode=full, without which the
+kernel also turns off the firmware's own look at a crash (SDI). With the
+debug level "low", as the tablets are sold, the loader writes the record
+and starts as usual.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+---
+ .../dts/qcom/sm8250-samsung-gts7xlwifi.dts    |  5 ++
+ drivers/soc/qcom/Kconfig                      | 12 +++
+ drivers/soc/qcom/Makefile                     |  1 +
+ drivers/soc/qcom/samsung-imem-crash-record.c  | 78 +++++++++++++++++++
+ 4 files changed, 96 insertions(+)
+ create mode 100644 drivers/soc/qcom/samsung-imem-crash-record.c
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+index 89252567b..9ad60f521 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
++++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+@@ -209,6 +209,11 @@ reboot-mode {
+ 			mode-recovery = <0x77665502>;
+ 			mode-bootloader = <0x77665500>;
+ 		};
++
++		crash-record {
++			compatible = "samsung,imem-crash-record";
++			offset = <0x65c>;
++		};
+ 	};
+ };
+ 
+diff --git a/drivers/soc/qcom/Kconfig b/drivers/soc/qcom/Kconfig
+index 7f3a30e5a..7e6d6402b 100644
+--- a/drivers/soc/qcom/Kconfig
++++ b/drivers/soc/qcom/Kconfig
+@@ -171,6 +171,18 @@ config QCOM_SMEM
+ 	  The driver provides an interface to items in a heap shared among all
+ 	  processors in a Qualcomm platform.
+ 
++config SAMSUNG_IMEM_CRASH_RECORD
++	bool "Let Samsung's boot loader record why the SoC was reset"
++	depends on ARCH_QCOM && MFD_SYSCON && OF
++	help
++	  Samsung's boot loader keeps a record of resets in the partition
++	  "debug", also of those that TrustZone makes and that leave nothing
++	  in the kernel log. It does so for a system that left a mark in IMEM
++	  when it started and did not take it back.
++
++	  Say Y for Samsung tablets and phones with a Qualcomm SoC. It needs
++	  qcom_scm.download_mode=full on the command line.
++
+ config QCOM_SMD_RPM
+ 	tristate "Qualcomm Resource Power Manager (RPM) over SMD"
+ 	depends on RPMSG
+diff --git a/drivers/soc/qcom/Makefile b/drivers/soc/qcom/Makefile
+index f10887fab..2b7b1abd1 100644
+--- a/drivers/soc/qcom/Makefile
++++ b/drivers/soc/qcom/Makefile
+@@ -23,6 +23,7 @@ obj-$(CONFIG_QCOM_RPM_MASTER_STATS)	+= rpm_master_stats.o
+ obj-$(CONFIG_QCOM_RPMH)		+= qcom_rpmh.o
+ qcom_rpmh-y			+= rpmh-rsc.o
+ qcom_rpmh-y			+= rpmh.o
++obj-$(CONFIG_SAMSUNG_IMEM_CRASH_RECORD) += samsung-imem-crash-record.o
+ obj-$(CONFIG_QCOM_SMD_RPM)	+= rpm-proc.o smd-rpm.o
+ qcom_smem-y			+= smem.o smem_dramc.o
+ obj-$(CONFIG_QCOM_SMEM) +=	qcom_smem.o
+diff --git a/drivers/soc/qcom/samsung-imem-crash-record.c b/drivers/soc/qcom/samsung-imem-crash-record.c
+new file mode 100644
+index 000000000..7d58abc4e
+--- /dev/null
++++ b/drivers/soc/qcom/samsung-imem-crash-record.c
+@@ -0,0 +1,78 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Samsung's boot loader looks at a word in IMEM after every reset. When a
++ * system left its mark there, the reset was not a clean one, and the loader
++ * writes what it knows about it, TrustZone's reason too, to the partition
++ * "debug". The stock kernel sets the mark in sec_debug_init().
++ */
++#include <linux/err.h>
++#include <linux/mfd/syscon.h>
++#include <linux/mod_devicetable.h>
++#include <linux/notifier.h>
++#include <linux/platform_device.h>
++#include <linux/property.h>
++#include <linux/reboot.h>
++#include <linux/regmap.h>
++
++#define RESTART_REASON_NORMAL		0x0
++#define RESTART_REASON_SEC_DEBUG_MODE	0x776655ee
++
++struct crash_record {
++	struct notifier_block nb;
++	struct regmap *map;
++	u32 offset;
++};
++
++static int crash_record_reboot(struct notifier_block *nb, unsigned long action,
++			       void *data)
++{
++	struct crash_record *rec = container_of(nb, struct crash_record, nb);
++
++	/* From here on it is a clean restart or power off */
++	regmap_write(rec->map, rec->offset, RESTART_REASON_NORMAL);
++
++	return NOTIFY_DONE;
++}
++
++static int crash_record_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct crash_record *rec;
++	int ret;
++
++	rec = devm_kzalloc(dev, sizeof(*rec), GFP_KERNEL);
++	if (!rec)
++		return -ENOMEM;
++
++	rec->map = syscon_node_to_regmap(dev->parent->of_node);
++	if (IS_ERR(rec->map))
++		return PTR_ERR(rec->map);
++
++	ret = device_property_read_u32(dev, "offset", &rec->offset);
++	if (ret)
++		return dev_err_probe(dev, ret, "no offset\n");
++
++	/* Before syscon-reboot-mode, which puts the wanted boot target there */
++	rec->nb.notifier_call = crash_record_reboot;
++	rec->nb.priority = 128;
++	ret = devm_register_reboot_notifier(dev, &rec->nb);
++	if (ret)
++		return ret;
++
++	return regmap_write(rec->map, rec->offset, RESTART_REASON_SEC_DEBUG_MODE);
++}
++
++static const struct of_device_id crash_record_of_match[] = {
++	{ .compatible = "samsung,imem-crash-record" },
++	{ }
++};
++
++static struct platform_driver crash_record_driver = {
++	.probe = crash_record_probe,
++	.driver = {
++		.name = "samsung-imem-crash-record",
++		.of_match_table = crash_record_of_match,
++		.suppress_bind_attrs = true,
++	},
++};
++builtin_platform_driver(crash_record_driver);
+-- 
+2.43.0
+

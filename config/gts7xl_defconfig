@@ -90,7 +90,7 @@ CONFIG_NUMA=y
 CONFIG_XEN=y
 CONFIG_COMPAT=y
 CONFIG_RANDOMIZE_BASE=y
-CONFIG_CMDLINE="fw_devlink.sync_state=timeout console=tty0 arm-smmu.disable_bypass=0 panic=30 firmware_class.path=/usr/lib/firmware msm.separate_gpu_kms=1 msm.r8q_zap_dyn=1 msm.r8q_zap_secvid=0"
+CONFIG_CMDLINE="fw_devlink.sync_state=timeout console=tty0 panic=30 firmware_class.path=/usr/lib/firmware msm.separate_gpu_kms=1 msm.r8q_zap_dyn=1 msm.r8q_zap_secvid=0 qcom_scm.download_mode=full"
 CONFIG_CMDLINE_FORCE=y
 CONFIG_HIBERNATION=y
 CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
@@ -749,6 +749,7 @@ CONFIG_POWER_RESET_XGENE=y
 CONFIG_POWER_RESET_SYSCON=y
 CONFIG_POWER_RESET_SYSCON_POWEROFF=y
 CONFIG_SYSCON_REBOOT_MODE=y
+CONFIG_SAMSUNG_IMEM_CRASH_RECORD=y
 CONFIG_NVMEM_REBOOT_MODE=m
 CONFIG_POWER_SEQUENCING_PCIE_M2=m
 CONFIG_BATTERY_QCOM_BATTMGR=m

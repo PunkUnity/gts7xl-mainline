@@ -1,0 +1,98 @@
+From 79da3dab812c3ec1297fd00eb249c2ad76edbe79 Mon Sep 17 00:00:00 2001
+From: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 01:42:01 +0000
+Subject: [PATCH 601/602] of: reserved_mem: Keep the heap of Samsung's
+ hypervisor unmapped
+
+The device tree of the SM-T970 asks for 24 MB at 0xb0400000 with "no-map".
+That failed: the boot loader adds a node of its own for the same memory,
+uh_heap_region, which comes first and has no "no-map":
+
+  Reserved memory: failed to reserve memory for node 'memory@b0400000'
+  0x00000000b0400000..0x00000000b17fffff (20480 KiB) map uh_heap_region
+
+So the heap stayed in the linear map, where the CPU may read ahead into
+it, and the last 4 MB, which the loader does not claim on this tablet but
+does on others, were ordinary memory.
+
+Take the region of the boot loader, whatever its size is, and leave it
+unmapped. If that is not possible, reserve it as before. Print what really
+happened to a region instead of what its node asks for. The device tree
+keeps only the 4 MB behind it.
+
+An access that the firmware does not allow resets the SoC at once. The
+tablet has such resets in one game. Whether this memory is the cause is not
+proven.
+
+Signed-off-by: PunkUnity <10164258+PunkUnity@users.noreply.github.com>
+---
+ .../dts/qcom/sm8250-samsung-gts7xlwifi.dts     |  9 +++++++--
+ drivers/of/of_reserved_mem.c                   | 18 +++++++++++++++++-
+ 2 files changed, 24 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+index b7f819a1d..89252567b 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
++++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+@@ -297,8 +297,13 @@ rkp_mem: memory@b0200000 {
+ 			no-map;
+ 		};
+ 
+-		uh_heap_mem: memory@b0400000 {
+-			reg = <0x0 0xb0400000 0x0 0x1800000>;
++		/*
++		 * The hypervisor's heap starts at 0xb0400000. The boot loader
++		 * adds it as uh_heap_region, 20 MB on one tablet and 24 MB on
++		 * others. Stay away from the difference everywhere.
++		 */
++		uh_heap_end_mem: memory@b1800000 {
++			reg = <0x0 0xb1800000 0x0 0x400000>;
+ 			no-map;
+ 		};
+ 	};
+diff --git a/drivers/of/of_reserved_mem.c b/drivers/of/of_reserved_mem.c
+index 8c9d6395d..09dc4568f 100644
+--- a/drivers/of/of_reserved_mem.c
++++ b/drivers/of/of_reserved_mem.c
+@@ -136,6 +136,16 @@ static int __init early_init_dt_reserve_memory(phys_addr_t base,
+ 	return memblock_reserve(base, size);
+ }
+ 
++/*
++ * Samsung's boot loader adds a node for the heap of its hypervisor and does not
++ * say "no-map". The heap stays in the linear map then, and the CPU may read
++ * ahead into memory that belongs to somebody else.
++ */
++static bool __init fdt_reserved_mem_is_uh_heap(const char *uname)
++{
++	return !strcmp(uname, "uh_heap_region");
++}
++
+ /*
+  * __reserved_mem_reserve_reg() - reserve memory described in the
+  * first entry in 'reg' property
+@@ -167,6 +177,12 @@ static int __init __reserved_mem_reserve_reg(unsigned long node,
+ 	base = b;
+ 	size = s;
+ 
++	if (size && !nomap && fdt_reserved_mem_is_uh_heap(uname) &&
++	    early_init_dt_reserve_memory(base, size, true) == 0) {
++		fdt_fixup_reserved_mem_node(node, base, size);
++		return 0;
++	}
++
+ 	if (size && early_init_dt_reserve_memory(base, size, nomap) == 0) {
+ 		fdt_fixup_reserved_mem_node(node, base, size);
+ 		pr_debug("Reserved memory: reserved region for node '%s': base %pa, size %lu MiB\n",
+@@ -669,7 +685,7 @@ static void __init fdt_init_reserved_mem_node(unsigned long node, const char *un
+ 
+ 		pr_info("%pa..%pa (%lu KiB) %s %s %s\n",
+ 			&rmem->base, &end, (unsigned long)(rmem->size / SZ_1K),
+-			nomap ? "nomap" : "map",
++			memblock_is_map_memory(rmem->base) ? "map" : "nomap",
+ 			reusable ? "reusable" : "non-reusable",
+ 			rmem->name ? rmem->name : "unknown");
+ 	}
+-- 
+2.43.0
+
