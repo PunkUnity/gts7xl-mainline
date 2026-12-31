@@ -10,7 +10,7 @@ import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-README = ROOT / "README.md"
+README = ROOT / "docs" / "hardware.md"
 DRAWBACKS = ROOT / "docs" / "drawbacks.txt"
 START, END = "<!-- overview:start -->", "<!-- overview:end -->"
 

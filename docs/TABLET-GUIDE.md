@@ -20,7 +20,7 @@ It is only for the SM-T970, the Wi-Fi model, also called gts7xlwifi. Not for the
 - Words in <POINTED BRACKETS> are yours to replace, brackets included.
 - "Tested" means it ran on our tablet. "Tested before v7.4" means it ran with an older kernel and nobody repeated it since. "Not tested" means exactly that.
 
-Date of this guide: 23 December 2026. Kernel: Linux v7.4. What is tested here ran with 7.4.0-gts7xl-1. The next one, 7.4.0-gts7xl-2, has not run on a tablet yet. It is in 9.6.
+Date of this guide: 23 December 2026. Kernel: Linux v7.4. What is tested here ran with 7.4.0-gts7xl-1. Newer kernels came since then. [testing.md](testing.md) says what was tested with which one, and the [front page](../README.md) has the short way to build and install the newest.
 
 **Chapters**
 
@@ -50,7 +50,7 @@ Date of this guide: 23 December 2026. Kernel: Linux v7.4. What is tested here ra
 
 ## 1. What works and what doesn't
 
-The full list with details is in the [README](../README.md). If this chapter and the README disagree, the README is right.
+The full list with details is in [hardware.md](hardware.md). If this chapter and that list disagree, the list is right.
 
 Works:
 
@@ -1154,7 +1154,7 @@ It is there already. It works well with fingers, and its login screen stays in u
 
 ### 11.3 Plasma Mobile
 
-This is what our tablet uses every day. The README of the port calls it slow, so try it yourself.
+This is what our tablet uses every day. JeyKul's page calls it slow, so try it yourself.
 
 On the tablet:
 
@@ -1524,7 +1524,7 @@ It asks for the tablet's password, to read the speed of the video chip. You don'
 
 ## 16. SD card
 
-The slot works, says the README. This chapter as a whole is not tested yet.
+The slot works, says the hardware list. This chapter as a whole is not tested yet.
 
 The slot is the small tray at the side of the tablet. Switch the tablet off, open it with a pin, put the card in, switch on.
 
@@ -1953,7 +1953,7 @@ If Samsung's recovery opens and says it can't start: choose "Wipe data/factory r
 
 OrangeFox and Linux are gone then. You can leave the bootloader unlocked. If you want to lock it, do that only when Samsung's Android runs without a problem. It erases the tablet once more.
 
-The README also names a shorter way: write boot, dtbo and cache from your backup of 5.2, then format the data area. It is not tested here. Samsung's complete package is safer.
+JeyKul's page also names a shorter way: write boot, dtbo and cache from your backup of 5.2, then format the data area. It is not tested here. Samsung's complete package is safer.
 
 ## 23. Credits and licences
 

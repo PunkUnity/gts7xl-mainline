@@ -4,7 +4,7 @@ Last updated 2026-11-15.
 
 ## Working
 
-See the status tables in `README.md`.
+See the status tables in `docs/hardware.md`.
 
 ## In progress
 

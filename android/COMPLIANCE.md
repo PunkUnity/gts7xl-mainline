@@ -51,7 +51,7 @@ Status legend: ✅ done, 🟡 partly, ❌ open, ⛔ not possible on this hardwar
 
 ## 5. Verified boot
 
-- ⛔ vbmeta: this project never writes vbmeta (safety rule in CLAUDE.md), and the
+- ⛔ vbmeta: this project never writes vbmeta (docs/safety.md), and the
   bootloader is unlocked. We still build with `BOARD_AVB_ENABLE` (hashtree
   footers on every partition, dm-verity active) where that needs no vbmeta write.
   LineageOS flashes a vbmeta with `--flags 3`; we do not.

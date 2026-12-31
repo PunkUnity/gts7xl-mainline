@@ -138,7 +138,7 @@ With the boost running the CCIC can see its own boost as input (X ADR-003), so `
 
 ## Staged plan
 
-Each step should prove one thing. Keep the default `sm8250-samsung-gts7xlwifi.dtb` flashed between tests; swap only the appended DTB (see CLAUDE.md boot image command). Have TWRP ready. No USB gadget in (a) or (b), so work over Wi-Fi SSH.
+Each step should prove one thing. Keep the default `sm8250-samsung-gts7xlwifi.dtb` flashed between tests; swap only the appended DTB (tools/build-kernel.sh has the command for the boot image). Have TWRP ready. No USB gadget in (a) or (b), so work over Wi-Fi SSH.
 
 **(0) Read-only baseline, no code.** Run over SSH with `i2cget -f -y 0 0x25` on 0x00, 0x01, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E-0x11, with nothing attached, a charger, a USB device and each cable flip.
 *Pass:* FW revision noted. CCStat and CCPinStat match CC1 vs CC2, with gpio65 in agreement. Masks show who else is writing.
